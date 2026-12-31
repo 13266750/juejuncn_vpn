@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/13266750/juejuncn_vpn/internal/sidecar"
 	throne "github.com/throneproj/Throne-api"
@@ -113,7 +114,11 @@ func TestWaitingStopsOnGenerationChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := setup(t)
 		s.pause = pause
-		f.job = func(id int) (*throne.Job, error) { return &throne.Job{ID: id, State: throne.JobRunning}, nil }
+		reads := 0
+		f.job = func(id int) (*throne.Job, error) {
+			reads++
+			return &throne.Job{ID: id, State: throne.JobRunning}, nil
+		}
 		type result struct {
 			job Job
 			p   Issue
@@ -132,10 +137,23 @@ func TestWaitingStopsOnGenerationChange(t *testing.T) {
 		if r.job.State != "running" {
 			t.Fatal("local cancellation changed job")
 		}
+
+		// synctest.Wait orders the first poll before the generation change.
+		// Advancing fake time alone doesn't order the change before the next poll.
+		changed := make(chan struct{})
+		s.pause = func(ctx context.Context, d time.Duration) bool {
+			elapsed := pause(ctx, d)
+			<-changed
+			return elapsed
+		}
 		ch = wait(t.Context())
 		f.view.Generation++
+		close(changed)
 		r = <-ch
 		check(t, r.p, sidecar.StaleGeneration)
+		if reads != 2 {
+			t.Fatal("expected one running job read per wait")
+		}
 		if r.job.State != "" || r.job.ID != 0 {
 			t.Fatal("old job retained")
 		}
