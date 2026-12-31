@@ -73,7 +73,15 @@ jobs:
           pkg-config --modversion gtk4 webkitgtk-6.0
       - run: go build ./...
       - run: go vet ./...
-      - run: go test ./... -count=1
+      - name: Go tests
+        if: matrix.platform != 'macos'
+        run: go test ./... -count=1
+      # The host rejects symlinked ancestors, including macOS's /var alias.
+      - name: Go tests with a physical temporary directory
+        if: matrix.platform == 'macos'
+        run: |
+          temp_root=$(cd '${{ runner.temp }}' && pwd -P)
+          TMPDIR="$temp_root" go test ./... -count=1
       - name: Linux race detector
         if: matrix.platform == 'linux'
         run: go test -race ./... -count=1
