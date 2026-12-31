@@ -1,0 +1,36 @@
+version: '3'
+
+vars:
+  APP_VERSION: '0.1.0'
+
+tasks:
+  build:
+    desc: Build the local desktop application for the current OS
+    cmds:
+      - npm --prefix frontend ci
+      - node -e "const fs=require('node:fs');fs.mkdirSync('frontend/dist',{recursive:true});fs.writeFileSync('frontend/dist/.keep','')"
+      - wails3 generate bindings -ts -i -noevents
+      - npm --prefix frontend run build
+      - cmd: powershell.exe -NoProfile -NonInteractive -File build/windows/candidate.ps1 -Action Build -Version "{{.APP_VERSION}}" -Arch "{{ARCH}}"
+        platforms: [windows]
+      - cmd: go build -tags production -trimpath -buildvcs=false -ldflags="-s -w" -o bin/juejuncn_vpn .
+        platforms: [darwin, linux]
+
+  package:
+    desc: Build the Windows x64 portable ZIP and verify it before publishing checksums
+    preconditions:
+      - sh: '{{if and (eq OS "windows") (eq ARCH "amd64")}}true{{else}}false{{end}}'
+        msg: The candidate package requires native Windows amd64.
+    cmds:
+      - task: build
+      - powershell.exe -NoProfile -NonInteractive -File build/windows/candidate.ps1 -Action Portable -Version "{{.APP_VERSION}}"
+
+  windows:installer:
+    desc: Rebuild the Windows x64 ZIP and per-user MSI with WiX 3.14.1 (set WIX_BIN to its directory)
+    silent: true
+    preconditions:
+      - sh: '{{if and (eq OS "windows") (eq ARCH "amd64") .WIX_BIN}}true{{else}}false{{end}}'
+        msg: Requires Windows amd64 and WIX_BIN pointing to the WiX 3.14.1 binaries.
+    cmds:
+      - task: build
+      - powershell.exe -NoProfile -NonInteractive -File build/windows/candidate.ps1 -Action Installer -Version "{{.APP_VERSION}}" -WixBin "{{.WIX_BIN}}"
