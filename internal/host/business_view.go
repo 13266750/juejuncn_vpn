@@ -39,7 +39,7 @@ func knownCode(c sidecar.Code) bool {
 		"build_failed", "start_failed", "internal", "object_missing", "endpoint_unavailable":
 		return true
 	}
-	return false
+	return knownCoreCode(string(c))
 }
 
 func businessIssue(p business.Issue) Issue {

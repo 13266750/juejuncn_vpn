@@ -118,6 +118,9 @@ func (s *Service) remember(v sidecar.Snapshot, p Issue) {
 }
 
 func sourceName(path, source string) string {
+	if source == "managed" {
+		return "已管理核心"
+	}
 	if source == "manual" {
 		return "手动选择"
 	}
@@ -148,6 +151,13 @@ func sourceName(path, source string) string {
 	}
 }
 
+func (s *Service) currentProblem(v sidecar.Snapshot) Issue {
+	if s.cores.problem.Code != "" {
+		return s.cores.problem
+	}
+	return issue(v.Problem)
+}
+
 // The supervisor retains one summary. Collect distinct observed summaries,
 // never a raw log. Bound history to this generation and 24 observations.
 func (s *Service) summaries(v sidecar.Snapshot, generation string) []Entry {
@@ -159,7 +169,7 @@ func (s *Service) summaries(v sidecar.Snapshot, generation string) []Entry {
 	if !d.At.IsZero() {
 		at := d.At.UTC().Format(time.RFC3339Nano)
 		if len(s.history) == 0 || s.history[0].At != at || s.history[0].Operation != d.Operation {
-			entry := Entry{At: at, Operation: d.Operation, ElapsedMS: d.ElapsedMS, Version: d.Version, Result: issue(v.Problem)}
+			entry := Entry{At: at, Operation: d.Operation, ElapsedMS: d.ElapsedMS, Version: d.Version, Result: s.currentProblem(v)}
 			s.history = append([]Entry{entry}, s.history[:min(23, len(s.history))]...)
 		}
 	}
@@ -183,7 +193,7 @@ func (s *Service) GetSnapshot() Snapshot {
 		Headless: v.Capabilities.Headless, TUNKnown: v.Capabilities.TUNKnown, TUNCapable: v.Capabilities.TUN,
 		ProtectionCapable: v.Capabilities.KillSwitch, TUN: v.Node.TUN, SystemProxy: v.Node.SystemProxy,
 		Protection: v.Node.KillSwitch, RestartNeeded: v.Node.RestartNeeded, Degraded: v.Degraded, Port: s.managementPort(),
-		Problem: issue(v.Problem), Diagnostics: s.summaries(v, generation), Pending: s.closing,
+		Problem: s.currentProblem(v), Diagnostics: s.summaries(v, generation), Pending: s.closing,
 		CanStart: idle && s.installation.State == sidecar.Found, CanChoose: idle,
 		CanStop:    available && (v.ProcessAlive || v.Phase == sidecar.Starting || s.job != nil && s.job.name == "start"),
 		CanRefresh: !s.ops.archive && (idle || available && s.job == nil && s.canRefresh(v)),

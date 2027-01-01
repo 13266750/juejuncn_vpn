@@ -57,6 +57,7 @@ type Service struct {
 	draining          chan struct{}
 	reverify          string
 	platform          adapters
+	cores             coreRuntime
 	ops               operationGate
 	proxy             proxyRuntime
 	backupWarning     Issue
@@ -84,13 +85,15 @@ func openService(dirs local.Dirs, desktop Desktop, discover func(string, string)
 	s := &Service{lock: lock, dirs: dirs, desktop: desktop, discover: discover, create: create, platform: makeAdapters(dirs.State)}
 	s.recovered(s.platform.proxy.RecoverOnStartup())
 	began := time.Now()
-	s.install(discover("", ""), "standard", began)
+	s.initCores()
+	d, source, p := s.discoverPreferred("", "standard")
+	s.install(d, source, began, p)
 	return s, nil
 }
 
 // An installation is never replaced while a child or scheduled restart exists.
 // Keep the original checked file identities through user confirmation and launch.
-func (s *Service) install(d sidecar.Discovery, source string, began time.Time) {
+func (s *Service) install(d sidecar.Discovery, source string, began time.Time, problem Issue) {
 	s.retireBusiness()
 	s.reverify = ""
 	if d.State == sidecar.Found && len(d.Candidates) != 1 {
@@ -98,6 +101,7 @@ func (s *Service) install(d sidecar.Discovery, source string, began time.Time) {
 	}
 	s.epoch++
 	s.supervisor = nil
+	s.cores.problem = problem
 	s.notice = Issue{}
 	s.installation, s.source, s.discoveredAt = d, source, time.Now()
 	s.discoveryMS = s.discoveredAt.Sub(began).Milliseconds()
@@ -128,7 +132,7 @@ func (s *Service) ChooseCandidate(generation string, index int) Issue {
 	if s.ops.exclusive || !s.idle(v) || d.State != sidecar.Multiple || index < 0 || index >= len(d.Candidates) {
 		return outdated
 	}
-	s.install(sidecar.Discovery{State: sidecar.Found, Candidates: []sidecar.Installation{d.Candidates[index]}}, "standard", time.Now())
+	s.install(sidecar.Discovery{State: sidecar.Found, Candidates: []sidecar.Installation{d.Candidates[index]}}, "standard", time.Now(), Issue{})
 	return Issue{}
 }
 
@@ -148,7 +152,7 @@ func (s *Service) discoverInstallation(generation string, mode string) Issue {
 	var selected string
 	var err error
 	source := "standard"
-	if mode == "refresh" && s.installation.State == sidecar.Found {
+	if mode == "refresh" && s.installation.State == sidecar.Found && s.source != "managed" {
 		selected = s.installation.Candidates[0].Path
 		source = s.source
 	}
@@ -160,14 +164,11 @@ func (s *Service) discoverInstallation(generation string, mode string) Issue {
 	}
 	began := time.Now()
 	var result sidecar.Discovery
-	if selected != "" && err == nil {
-		// A missing picker result must not silently select a different installation.
-		result = s.discover(selected, "")
-		if result.State == sidecar.Found && (len(result.Candidates) != 1 || result.Candidates[0].Path != selected) || result.State == sidecar.Multiple {
-			result = sidecar.Discovery{State: sidecar.Rejected, Reason: sidecar.InstallChanged}
-		}
-	} else if mode != "pick" {
-		result = s.discover("", "")
+	var p Issue
+	if mode != "pick" {
+		result, source, p = s.discoverPreferred(selected, source)
+	} else if selected != "" && err == nil {
+		result = s.discoverExact(selected)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,9 +177,9 @@ func (s *Service) discoverInstallation(generation string, mode string) Issue {
 		return Issue{Code: "picker_failed", Hint: "无法打开选择窗口，请重试。"}
 	}
 	if mode != "pick" || selected != "" {
-		s.install(result, source, began)
+		s.install(result, source, began, p)
 	}
-	return Issue{}
+	return p
 }
 
 func (s *Service) SetInstallation(generation string) Issue {
@@ -202,6 +203,9 @@ func (s *Service) Start(generation string) Issue {
 	}
 	d := s.installation
 	if d.State != sidecar.Found || len(d.Candidates) != 1 {
+		if s.cores.problem.Code != "" {
+			return s.cores.problem
+		}
 		return issue(sidecar.Problem{Code: d.Reason})
 	}
 	if s.supervisor == nil {
@@ -322,6 +326,13 @@ func (s *Service) shutdown(exit bool, generation string, confirm bool) Issue {
 		return errIssue
 	}
 	j, sup := s.job, s.supervisor
+	// Stop leaves the independent download running. On exit, cancel only
+	// after proxy recovery and join cleanup before releasing the instance lock.
+	var download *job
+	if exit && s.cores.download != nil {
+		download = s.cores.download
+		download.cancel()
+	}
 	if s.restoreBlocked() {
 		s.recovery.view.State = "verification_pending"
 	}
@@ -360,6 +371,13 @@ func (s *Service) shutdown(exit bool, generation string, confirm bool) Issue {
 			}
 		}
 	}
+	if err == nil && download != nil {
+		select {
+		case <-download.done:
+		case <-ctx.Done():
+			err = sidecar.Problem{Code: sidecar.ShutdownTimeout, Retryable: true}
+		}
+	}
 
 	s.mu.Lock()
 	s.closing = ""
@@ -376,6 +394,13 @@ func (s *Service) shutdown(exit bool, generation string, confirm bool) Issue {
 	if !exit {
 		s.mu.Unlock()
 		return Issue{}
+	}
+	// Surface a cleanup failure from this exit's cancellation before the
+	// window disappears. A later explicit exit need not cancel it again.
+	if p := s.cores.progress.Issue; download != nil && p.Code == "cleanup_failed" {
+		s.remember(s.current(), p)
+		s.mu.Unlock()
+		return p
 	}
 	if s.lock.Close() != nil {
 		result := Issue{Code: "lock_release_failed", Hint: "无法确认实例锁已释放，请检查本地状态目录。"}

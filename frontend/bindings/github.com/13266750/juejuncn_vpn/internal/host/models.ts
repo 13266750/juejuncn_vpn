@@ -79,6 +79,55 @@ export interface Connections {
     "items": Connection[] | null;
 }
 
+/**
+ * Explicit DTOs keep installation paths and private release metadata out of
+ * Wails even if the storage types change.
+ */
+export interface CoreInstalled {
+    "version": string;
+    "tag": string;
+    "assetName": string;
+    "size": number;
+    "installedAt": string;
+    "active": boolean;
+    "supported": boolean;
+    "verifiedBaseline": boolean;
+}
+
+export interface CoreRelease {
+    "tag": string;
+    "version": string;
+    "name": string;
+    "publishedAt": string;
+    "assetName": string;
+    "size": number;
+    "supported": boolean;
+    "verifiedBaseline": boolean;
+}
+
+export interface CoreSelection {
+    "activeVersion": string;
+    "verifiedBaseline": boolean;
+}
+
+export interface CoreSnapshot {
+    "supported": boolean;
+    "activeVersion": string;
+    "activeValid": boolean;
+    "installed": CoreInstalled[] | null;
+    "issue": Issue;
+}
+
+export interface CoreTransfer {
+    "active": boolean;
+    "tag": string;
+    "version": string;
+    "phase": string;
+    "doneBytes": number;
+    "totalBytes": number;
+    "issue": Issue;
+}
+
 export interface Entry {
     "at": string;
     "operation": string;

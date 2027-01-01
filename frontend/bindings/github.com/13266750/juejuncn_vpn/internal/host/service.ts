@@ -56,6 +56,34 @@ export function Connections(generation: string, requestID: number): $Cancellable
     return $Call.ByID(272044687, generation, requestID);
 }
 
+export function CoreAvailable(generation: string, requestID: number): $CancellablePromise<$models.Result<$models.CoreRelease[] | null>> {
+    return $Call.ByID(1024320968, generation, requestID);
+}
+
+export function CoreCancel(generation: string, requestID: number): $CancellablePromise<$models.Result<$models.CoreTransfer>> {
+    return $Call.ByID(3557746827, generation, requestID);
+}
+
+export function CoreDownload(generation: string, requestID: number, tag: string): $CancellablePromise<$models.Result<$models.CoreTransfer>> {
+    return $Call.ByID(477300425, generation, requestID, tag);
+}
+
+export function CoreList(generation: string, requestID: number): $CancellablePromise<$models.Result<$models.CoreSnapshot>> {
+    return $Call.ByID(4151901489, generation, requestID);
+}
+
+export function CoreProgress(generation: string, requestID: number): $CancellablePromise<$models.Result<$models.CoreTransfer>> {
+    return $Call.ByID(1142857110, generation, requestID);
+}
+
+/**
+ * A non-cancellable lifecycle reservation keeps Start, discovery, platform
+ * transactions and Exit out until the durable and in-memory choices agree.
+ */
+export function CoreSetActive(generation: string, requestID: number, version: string): $CancellablePromise<$models.Result<$models.CoreSelection>> {
+    return $Call.ByID(732741693, generation, requestID, version);
+}
+
 export function CreateBackup(generation: string, requestID: number, parts: string[] | null): $CancellablePromise<$models.Result<$models.BackupResult>> {
     return $Call.ByID(4255046560, generation, requestID, parts);
 }

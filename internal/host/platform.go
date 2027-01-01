@@ -2,8 +2,10 @@ package host
 
 import (
 	"context"
+	"runtime"
 	"time"
 
+	"github.com/13266750/juejuncn_vpn/internal/corestore"
 	"github.com/13266750/juejuncn_vpn/internal/platform/autostart"
 	"github.com/13266750/juejuncn_vpn/internal/platform/sysproxy"
 	"github.com/13266750/juejuncn_vpn/internal/sidecar"
@@ -19,10 +21,15 @@ type adapters struct {
 	proxy     proxyManager
 	login     loginManager
 	listening func(context.Context, string, int) bool
+	cores     func() (coreManager, corestore.Issue)
 }
 
 func nativeAdapters(state string) adapters {
-	return adapters{proxy: nativeProxy{sysproxy.New(state)}, login: autostart.New(), listening: loopbackListening}
+	a := adapters{proxy: nativeProxy{sysproxy.New(state)}, login: autostart.New(), listening: loopbackListening}
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		a.cores = func() (coreManager, corestore.Issue) { return corestore.NewForExecutable() }
+	}
+	return a
 }
 
 // Business mutations keep the session's queue and adjacent-intent semantics.
