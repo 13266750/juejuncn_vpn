@@ -179,7 +179,8 @@ func (s *Service) CoreList(generation string, requestID uint64) Result[CoreSnaps
 
 func (s *Service) CoreAvailable(ctx context.Context, generation string, requestID uint64) Result[[]CoreRelease] {
 	return readCores(s, generation, requestID, func(m coreManager) (*[]CoreRelease, Issue) {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		// This budget spans all pages. Each API request still has its own timeout.
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		items, p := m.Available(ctx)
 		if p.Code != "" {

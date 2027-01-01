@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/13266750/juejuncn_vpn/internal/corestore"
@@ -50,8 +51,8 @@ func TestCoreListAndAvailableProjection(t *testing.T) {
 	m.available = func(ctx context.Context) ([]corestore.Release, corestore.Issue) {
 		calls++
 		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > 30*time.Second {
-			t.Error("unbounded release request")
+		if !ok || time.Until(deadline) > time.Minute {
+			t.Error("expected a one-minute budget for all pages")
 		}
 		v := m.items[0]
 		return []corestore.Release{
@@ -167,4 +168,35 @@ func TestCoreUnsupportedAndStaleRequests(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCoreAvailableBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := coreFixture(t)
+		g := x.open(t)
+		x.store.available = func(ctx context.Context) ([]corestore.Release, corestore.Issue) {
+			select {
+			case <-time.After(40 * time.Second):
+				return []corestore.Release{}, corestore.Issue{}
+			case <-ctx.Done():
+				return nil, corestore.Issue{Code: corestore.TimedOut}
+			}
+		}
+		if r := x.CoreAvailable(t.Context(), g, 1); r.Issue.Code != "" || r.Data == nil {
+			t.Fatal("a multi-page request was stopped at the old deadline")
+		}
+		x.store.available = func(ctx context.Context) ([]corestore.Release, corestore.Issue) {
+			<-ctx.Done()
+			return nil, corestore.Issue{Code: corestore.TimedOut}
+		}
+		for j, parent := range []time.Duration{2 * time.Minute, 5 * time.Second} {
+			ctx, cancel := context.WithTimeout(t.Context(), parent)
+			start := time.Now()
+			r := x.CoreAvailable(ctx, g, uint64(j+2))
+			cancel()
+			if r.Issue != coreIssue(corestore.TimedOut) || r.Data != nil || time.Since(start) != min(parent, time.Minute) {
+				t.Fatal("list did not honor the earlier of host and caller deadlines")
+			}
+		}
+	})
 }

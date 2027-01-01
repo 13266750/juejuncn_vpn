@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestAvailable(t *testing.T) {
 			return g
 		}
 		switch req.URL.String() {
-		case releasesURL + "?per_page=50":
+		case releasesURL + "?per_page=100":
 			draft, pre, other := makeRelease("2.0.0"), makeRelease("1.9.0"), makeRelease("1.8.0")
 			draft.Draft = true
 			pre.Prerelease = true
@@ -36,7 +37,7 @@ func TestAvailable(t *testing.T) {
 			res := apiResponse(t, []githubRelease{draft, pre, other, baseline, makeRelease("1.3.9"), makeRelease("nightly"), makeRelease("1.4.0")})
 			res.Header.Set("Link", `</untrusted>; rel="next"`)
 			return res, nil
-		case releasesURL + "?per_page=50&page=2":
+		case releasesURL + "?per_page=100&page=2":
 			g := makeRelease("1.10.0")
 			g.Assets[0].Digest = ""
 			return apiResponse(t, []githubRelease{makeRelease("1.4.0"), g}), nil
@@ -152,3 +153,49 @@ func TestInstallOnlyOfficialStableTags(t *testing.T) {
 }
 
 const baselineTag = "1.5.0"
+
+func TestReleasePageBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stop  Code
+		pages int
+	}{
+		{"page cap", "", 5},
+		{"cancel on page two", Canceled, 2},
+		{"timeout on page two", TimedOut, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := manager(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls := 0
+			m.api.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if calls > tc.pages || req.URL.Query().Get("per_page") != "100" || req.Header.Get("Accept-Encoding") != "" {
+					t.Fatal("unexpected page budget, page size or explicit encoding")
+				}
+				page := strconv.Itoa(calls)
+				if calls > 1 && req.URL.Query().Get("page") != page {
+					t.Fatal("unexpected page number")
+				}
+				if calls == 2 {
+					switch tc.stop {
+					case Canceled:
+						cancel()
+						return nil, req.Context().Err()
+					case TimedOut:
+						return nil, context.DeadlineExceeded
+					}
+				}
+				res := apiResponse(t, []githubRelease{release("1.5."+page, []byte("asset"))})
+				res.Header.Set("Link", `</unused>; rel="next"`)
+				return res, nil
+			})
+			got, i := m.Available(ctx)
+			expect(t, i, tc.stop)
+			if calls != tc.pages || tc.stop != "" && got != nil || tc.stop == "" && len(got) != tc.pages {
+				t.Fatal("unexpected page count or partial result")
+			}
+		})
+	}
+}

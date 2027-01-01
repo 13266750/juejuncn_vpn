@@ -191,7 +191,7 @@ function CorePage({ api, desktop: v, refresh, home, blocked, verifying, receipt,
           : <button className="primary" disabled={!model.enabled || local?.supported === false} onClick={releases.load}>
             <RefreshCw aria-hidden />{releases.result ? '刷新官方版本' : '获取官方版本'}</button>}
       </div>
-      {releases.loading && <div role="status" className="row"><LoaderCircle aria-hidden className="spin" />正在获取官方版本，最多等待 30 秒…</div>}
+      {releases.loading && <div role="status" className="row"><LoaderCircle aria-hidden className="spin" />正在分页获取官方版本，慢速网络下最多等待 60 秒。可取消等待，稍后重试。</div>}
       <CoreNotice issue={releases.result?.issue} />
       {!releases.result && !releases.loading && <p>点击后才会连接 GitHub 查询 Throne 官方稳定版。下载前会再次确认。</p>}
       {releases.result && !releases.result.issue.code && !releases.result.data && <p>官方版本列表未知，请手动刷新。</p>}

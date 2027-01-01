@@ -21,7 +21,9 @@ const (
 	assetBase       = "https://github.com/throneproj/Throne/releases/download/"
 	maxAssetSize    = 512 << 20
 	maxResponseSize = 8 << 20
-	maxPages        = 10
+	// Keep the same 500-release window with fewer network round trips.
+	pageSize = 100
+	maxPages = 5
 )
 
 var (
@@ -93,10 +95,12 @@ func request(ctx context.Context, client *http.Client, address string, api bool)
 		return nil, issue(InvalidRelease)
 	}
 	req.Header.Set("User-Agent", "juejuncn_vpn-corestore")
-	req.Header.Set("Accept-Encoding", "identity")
 	if api {
+		// Let net/http negotiate and transparently decode gzip. Setting
+		// Accept-Encoding explicitly would disable automatic decoding.
 		req.Header.Set("Accept", "application/vnd.github+json")
 	} else {
+		req.Header.Set("Accept-Encoding", "identity")
 		req.Header.Set("Accept", "application/octet-stream")
 	}
 	res, err := client.Do(req)
@@ -193,6 +197,7 @@ func (m *Manager) fetch(ctx context.Context, address string, dst any) (bool, Iss
 		return false, i
 	}
 	defer res.Body.Close()
+	// Limit the decoded body, regardless of its compressed Content-Length.
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseSize+1))
 	if err != nil || ctx.Err() != nil {
 		return false, network(ctx, err)
@@ -210,7 +215,7 @@ func (m *Manager) Available(ctx context.Context) ([]Release, Issue) {
 	out := []Release{}
 	seen := make(map[string]bool)
 	for page := 1; page <= maxPages; page++ {
-		address := releasesURL + "?per_page=50"
+		address := releasesURL + "?per_page=" + strconv.Itoa(pageSize)
 		if page > 1 {
 			address += "&page=" + strconv.Itoa(page)
 		}
