@@ -164,6 +164,7 @@ type Plan struct {
 	Revision     uint64
 	Ports        Ports
 	Observe      bool
+	TUN          bool
 	Config       string   `json:"-"`
 	ConfigDigest [32]byte `json:"-"`
 }
@@ -223,7 +224,7 @@ func (singDriver) StartSpec(cfg string) []string { return []string{"run", "-c", 
 func (xrayDriver) Check(cfg string) []string     { return []string{"run", "-test", "-config", cfg} }
 func (xrayDriver) StartSpec(cfg string) []string { return []string{"run", "-config", cfg} }
 func (singDriver) Capabilities(c corestore.Capabilities) Capabilities {
-	return Capabilities{Verified: c.Verified, Mixed: true, ClashAPI: c.Verified && c.Observation}
+	return Capabilities{Verified: c.Verified, Mixed: true, ClashAPI: c.Verified && c.Observation, TUN: c.Verified && c.TUN}
 }
 func (xrayDriver) Capabilities(c corestore.Capabilities) Capabilities {
 	return Capabilities{Verified: c.Verified, Stats: c.Verified && c.Observation}

@@ -38,7 +38,22 @@ func managedIssue(code string) Issue {
 		p.Hint = "检测到外部代理，已停止接管。请先在系统设置中核对。"
 		p.OpenSettings = true
 	case "tun_unavailable":
-		p.Hint = "当前模式尚未开放 TUN，请使用已验证的本机入口。"
+		p.Hint = "当前模式不提供 TUN，请切换到兼容的 sing-box 配置。"
+	case "tun_unverified":
+		p.Hint = "当前 sing-box 版本未通过 TUN 验证，请保持手动接入。"
+	case "tun_permission":
+		p.Hint = "开启 TUN 需要管理员权限，请自行以管理员身份运行受保护的程序。"
+	case "tun_driver_missing":
+		p.Hint = "TUN 驱动或受保护的运行资源缺失或未经验证，无法开启。"
+	case "tun_conflict":
+		p.Hint = "默认网卡、隧道、路由、DNS 或监听存在冲突，请核对网络设置。"
+	case "tun_proxy_active":
+		p.Hint = "请先恢复本应用接管的系统代理，再开启 TUN。"
+	case "tun_active":
+		p.Hint = "请先关闭 TUN 并确认清理完成，再切换配置或接管系统代理。"
+	case "tun_cleanup_pending":
+		p.Hint = "TUN 清理未确认，请核对网卡、路由和 DNS 后重新检查清理。"
+		p.OpenSettings = true
 	case "test_unsupported":
 		p.Hint = "请从当前运行计划选择支持 TCP 的节点，或验证当前策略路径。"
 	case "unsafe_path", "secure_storage_unavailable", "storage_unavailable":

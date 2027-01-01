@@ -70,6 +70,7 @@ type approval struct {
 	id          int64
 	digest      string
 	observation bool
+	tun         bool
 }
 
 func approvedVersions() []approval { return nil }
@@ -77,6 +78,7 @@ func approvedVersions() []approval { return nil }
 type Capabilities struct {
 	Verified    bool
 	Observation bool
+	TUN         bool
 }
 
 // Managed reuses the host writer and snapshot locks but never reads legacy state.
@@ -94,7 +96,7 @@ type Registry struct {
 func (r *Registry) capabilities(k Kind, v string, id int64, digest string) Capabilities {
 	for _, a := range r.approvals {
 		if a.kind == k && a.version == v && a.id == id && a.digest == digest && validDigest(digest) {
-			return Capabilities{Verified: true, Observation: a.observation}
+			return Capabilities{Verified: true, Observation: a.observation, TUN: k == SingBox && a.tun}
 		}
 	}
 	return Capabilities{}

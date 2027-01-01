@@ -86,6 +86,7 @@ type managedJob struct {
 
 type managedRun struct {
 	target     managedTarget
+	tun        bool
 	generation string
 	config     *managedConfig
 	http       engine.Listener
@@ -102,6 +103,7 @@ type managedPreview struct {
 	plan      *ManagedPlanPreview
 	test      *TestPreview
 	proxy     *managedProxyPlan
+	tun       *managedTunPlan
 	timer     *time.Timer
 }
 
@@ -111,17 +113,20 @@ type ManagedCoordinator struct {
 	mu sync.Mutex
 	// The engine can autonomously lose readiness during a platform call.
 	// Never acquire platformMu while holding mu or waiting for the engine.
-	platformMu sync.Mutex
-	platform   managedPlatform
-	proxy      managedProxyRuntime
-	store      managedCatalog
-	registry   managedRegistry
-	engine     managedEngine
-	opts       ManagedOptions
-	lock       io.Closer
-	journal    managedJournal
-	record     managedRecord
-	runtime    string
+	platformMu  sync.Mutex
+	platform    managedPlatform
+	proxy       managedProxyRuntime
+	tunDir      string
+	tunExpected tunRecord // platformMu, including the write-ahead interval
+	tunWarning  Issue     // mu, independent of proxy and storage recovery
+	store       managedCatalog
+	registry    managedRegistry
+	engine      managedEngine
+	opts        ManagedOptions
+	lock        io.Closer
+	journal     managedJournal
+	record      managedRecord
+	runtime     string
 
 	cursor                      ManagedCursor
 	lastGood                    managedTarget
@@ -167,6 +172,8 @@ func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOpti
 		cursor: ManagedCursor{Generation: catalog.NewID()}}
 	m.engine = engine.New(registry, m.platformHooks(opts.Hooks))
 	m.restorePlatform(true)
+	m.tunDir = dirs.State
+	m.cleanTun(nil, true)
 	switch {
 	case !filepath.IsAbs(dirs.Data) || filepath.Clean(dirs.Data) != dirs.Data || filepath.Dir(app) == app:
 		m.block(managedIssue("unsafe_path"), true)
@@ -210,6 +217,10 @@ func (m *ManagedCoordinator) initManaged(base string) Issue {
 		return managedStorageIssue(err)
 	}
 	m.runtime, m.journal = runDir, diskJournal{dir}
+	if m.tunDir == "" {
+		m.tunDir = dir
+		m.cleanTun(nil, true)
+	}
 	m.probeSlots = make(chan struct{}, testConcurrency)
 	m.cursor = ManagedCursor{catalog.NewID(), s.Revision}
 	record, err := m.journal.read()
@@ -283,6 +294,9 @@ func (m *ManagedCoordinator) Snapshot() ManagedSnapshot {
 	if v.Phase == engine.RecoveryRequired {
 		out.Recovery = managedIssue(string(v.Problem.Code))
 	}
+	if m.tunWarning.Code != "" {
+		out.Recovery = m.tunWarning
+	}
 	if m.proxy.warning.Code != "" {
 		out.Recovery = m.proxy.warning
 	}
@@ -294,6 +308,9 @@ func (m *ManagedCoordinator) Snapshot() ManagedSnapshot {
 	if r := m.live; r != nil && r.generation != "" && v.Generation == r.generation && v.Phase == engine.Ready && out.Phase == engine.Ready {
 		out.RunningRevision, out.Kind, out.Version = r.target.Revision, r.target.Kind, r.target.Version
 		out.RunningProfileID, out.Mode = r.target.ProfileID, render.Manual
+		if r.tun {
+			out.Mode = render.TUN
+		}
 		out.Capabilities = v.Capabilities
 		out.ObservationEnabled = r.source != nil
 		if matchesReady(v, r.target) {
@@ -339,13 +356,19 @@ func (m *ManagedCoordinator) begin(ctx context.Context, cursor ManagedCursor, na
 		return nil, managedIssue("canceled")
 	}
 	switch name {
-	case "proxy_status", "proxy_restore", "autostart_status":
+	case "proxy_status", "proxy_restore", "autostart_status", "tun_status", "tun_cleanup":
 		// These operations must remain usable without a catalog or ready core.
-	case "proxy_preview", "proxy_takeover":
+	case "proxy_preview", "proxy_takeover", "tun_preview", "tun_confirm":
 		// Check readiness after revoking or consuming the previous preview.
 		// Even transient evidence loss must not leave it available for replay.
 		if p := m.recoveryLocked(); p.Code != "" {
 			return nil, p
+		}
+		if (name == "proxy_preview" || name == "proxy_takeover") && m.live != nil && m.live.tun {
+			return nil, managedIssue("tun_active")
+		}
+		if name == "tun_preview" {
+			m.invalidateLocked()
 		}
 		if name == "proxy_preview" && m.preview != nil && m.preview.proxy != nil {
 			m.invalidateLocked()
@@ -353,6 +376,9 @@ func (m *ManagedCoordinator) begin(ctx context.Context, cursor ManagedCursor, na
 	default:
 		if p := m.recoveryLocked(); p.Code != "" {
 			return nil, p
+		}
+		if (name == "preview" || name == "confirm") && m.live != nil && m.live.tun {
+			return nil, managedIssue("tun_active")
 		}
 		v := m.engine.Snapshot()
 		if v.Phase == engine.RecoveryRequired {
@@ -416,6 +442,9 @@ func (m *ManagedCoordinator) recoveryLocked() Issue {
 	if m.proxy.warning.Code != "" {
 		return m.proxy.warning
 	}
+	if m.tunWarning.Code != "" {
+		return m.tunWarning
+	}
 	return m.recovery
 }
 
@@ -449,6 +478,7 @@ func (m *ManagedCoordinator) consume(j *managedJob, id string) (*managedPreview,
 	p := m.preview
 	if p == nil || p.id != id || p.cursor != j.cursor ||
 		!((j.name == "confirm" && p.plan != nil) || (j.name == "save" && p.candidate != nil) ||
+			(j.name == "tun_confirm" && p.tun != nil) ||
 			(j.name == "test" && p.test != nil) || (j.name == "proxy_takeover" && p.proxy != nil)) {
 		return nil, managedIssue("preview_expired")
 	}

@@ -48,7 +48,9 @@ type Options struct {
 	SingBox, Xray      Version
 	UDPAvailable       bool
 	ConfirmObservation bool
-	Occupied           []uint16
+	// A host-generated operation ID is issued only after platform preflight.
+	TunOperation string
+	Occupied     []uint16
 }
 type Summary struct {
 	Revision                       uint64
@@ -225,11 +227,11 @@ func resolve(s catalog.Snapshot, o Options) (resolved, *catalog.Issue) {
 		r.rules = append(r.rules, rule)
 		r.summary.Required |= Routing
 	}
-	if s.Settings.Observe {
+	if s.Settings.Observe || o.Mode == TUN {
 		r.summary.Required |= Routing | Reject
 	}
 	r.summary.Compatible = allowed
-	if o.Mode == TUN {
+	if o.Mode == TUN && (!SupportsTun(o.SingBox) || TunName(o.TunOperation) == "") {
 		return r, problem("tun_unavailable", "mode", "TUN 尚未通过平台和恢复验证，请改用手动接入。")
 	}
 	if r.summary.Required&Hysteria2 != 0 && !o.UDPAvailable {
@@ -282,7 +284,12 @@ func Build(s catalog.Snapshot, o Options) (Plan, *catalog.Issue) {
 		if p.summary.Observe {
 			p.secret = rand.Text()
 		}
-		p.config, err = json.Marshal(r.sing(p.secret))
+		c := r.sing(p.secret)
+		if p.summary.Mode == TUN {
+			p.config, err = json.Marshal(withTun(c, TunName(o.TunOperation)))
+		} else {
+			p.config, err = json.Marshal(c)
+		}
 	} else {
 		p.config, err = json.Marshal(r.ray())
 	}

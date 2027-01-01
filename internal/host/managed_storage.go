@@ -79,38 +79,53 @@ type managedJournal interface {
 type diskJournal struct{ dir string }
 
 func (d diskJournal) read() (managedRecord, error) {
-	var r managedRecord
-	if local.CheckPrivate(d.dir, true) != nil {
-		return r, local.ErrUnsafe
+	r, _, err := readManagedRecord[managedRecord](d.dir, journalName)
+	return r, err
+}
+
+// Both private journals use bounded, canonical records and identity-checked
+// files. Missing is distinct from malformed, including an explicit zero value.
+func readManagedRecord[T interface{ valid() bool }](dir, name string) (T, os.FileInfo, error) {
+	var r, zero T
+	if local.CheckPrivate(dir, true) != nil {
+		return zero, nil, local.ErrUnsafe
 	}
-	path := filepath.Join(d.dir, journalName)
+	path := filepath.Join(dir, name)
 	if err := local.CheckPrivate(path, false); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return r, nil
+			return zero, nil, nil
 		}
-		return r, err
+		return zero, nil, err
 	}
 	f, err := local.OpenArchive(path)
 	if err != nil {
-		return r, err
+		return zero, nil, err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return zero, nil, err
+	}
 	data, err := io.ReadAll(io.LimitReader(f, 4097))
 	if err != nil || len(data) > 4096 || json.Unmarshal(data, &r) != nil || !r.valid() {
-		return managedRecord{}, catalog.ErrIntegrity
+		return zero, nil, catalog.ErrIntegrity
 	}
 	want, _ := json.Marshal(r)
 	if !bytes.Equal(data, want) {
-		return managedRecord{}, catalog.ErrIntegrity
+		return zero, nil, catalog.ErrIntegrity
 	}
-	return r, nil
+	return r, fi, nil
 }
 
 func (d diskJournal) write(r managedRecord) error {
-	if !r.valid() || local.CheckPrivate(d.dir, true) != nil {
+	return writeManagedRecord(d.dir, journalName, r)
+}
+
+func writeManagedRecord(dir, name string, r interface{ valid() bool }) error {
+	if !r.valid() || local.CheckPrivate(dir, true) != nil {
 		return local.ErrUnsafe
 	}
-	root, err := os.OpenRoot(d.dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
@@ -125,11 +140,11 @@ func (d diskJournal) write(r managedRecord) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(d.dir, journalName)
+	path := filepath.Join(dir, name)
 	if err = local.CheckPrivate(path, false); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err = root.Rename(tmp, journalName); err != nil {
+	if err = root.Rename(tmp, name); err != nil {
 		return err
 	}
 	if runtime.GOOS != "windows" {
@@ -210,7 +225,7 @@ func prepareManagedConfig(base string, plan render.Plan, ports engine.Ports) (*m
 		return c, p, err
 	}
 	s := plan.Summary()
-	p = engine.Plan{Kind: engine.Kind(s.Kind), Version: s.Version, Revision: s.Revision, Ports: ports, Observe: s.Observe,
+	p = engine.Plan{Kind: engine.Kind(s.Kind), Version: s.Version, Revision: s.Revision, Ports: ports, Observe: s.Observe, TUN: s.Mode == render.TUN,
 		Config: filepath.Join(dir, "config.json"), ConfigDigest: sha256.Sum256(data)}
 	return c, p, nil
 }

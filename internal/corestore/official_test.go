@@ -13,6 +13,27 @@ import (
 	"time"
 )
 
+func TestTunApprovalScope(t *testing.T) {
+	d := "sha256:" + strings.Repeat("1", 64)
+	for _, k := range []Kind{SingBox, Xray} {
+		r := Registry{approvals: approvedVersions()}
+		if r.capabilities(k, "1.14.13", 7, d).TUN {
+			t.Fatal("no production TUN approval")
+		}
+		a := approval{kind: k, version: "1.14.13", id: 7, digest: d, observation: true}
+		r.approvals = []approval{a}
+		if r.capabilities(k, a.version, 7, d).TUN {
+			t.Fatal("observation granted TUN")
+		}
+		r.approvals[0].tun = true
+		if r.capabilities(k, a.version, 7, d).TUN != (k == SingBox) ||
+			r.capabilities(k, a.version, 8, d).TUN || r.capabilities(k, "1.14.12", 7, d).TUN ||
+			r.capabilities(k, a.version, 7, "sha256:"+strings.Repeat("2", 64)).TUN {
+			t.Fatal("TUN approval escaped its exact asset")
+		}
+	}
+}
+
 func remote(k Kind, v string, data []byte) remoteRelease {
 	p, _ := provider(k)
 	sum := sha256.Sum256(data)
@@ -36,7 +57,7 @@ func serveManaged(t *testing.T, r *Registry, k Kind, v string, data []byte) Offe
 	p, _ := provider(k)
 	g := remote(k, v, data)
 	a := g.Assets[0]
-	r.approvals = append(r.approvals, approval{k, v, a.ID, a.Digest, false})
+	r.approvals = append(r.approvals, approval{kind: k, version: v, id: a.ID, digest: a.Digest})
 	r.api.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != p.api()+"/tags/"+g.Tag || req.Header.Get("Accept-Encoding") != "" {
 			t.Fatal("unexpected API request")

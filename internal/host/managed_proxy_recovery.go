@@ -86,7 +86,7 @@ func (m *ManagedCoordinator) entryLost(generation string) Issue {
 		return Issue{}
 	}
 	m.proxy.epoch++
-	if m.preview != nil && m.preview.proxy != nil {
+	if m.preview != nil && (m.preview.proxy != nil || m.preview.tun != nil) {
 		m.invalidateLocked()
 	}
 	owner, warning := m.proxy.owner, m.proxy.warning

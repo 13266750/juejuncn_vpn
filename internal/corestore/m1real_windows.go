@@ -62,7 +62,7 @@ func (vm *M1VM) Candidates(ctx context.Context, k Kind) (Releases, Issue) {
 	}
 	for _, item := range list.Items {
 		if item.Blocked.Code == Unverified && validDigest(item.digest) {
-			vm.approvals = append(vm.approvals, approval{k, item.Version, item.id, item.digest, false})
+			vm.approvals = append(vm.approvals, approval{kind: k, version: item.Version, id: item.id, digest: item.digest})
 		}
 	}
 	return list, Issue{}
@@ -163,7 +163,7 @@ func (vm *M1VM) OpenPair(k Kind) ([]string, Issue) {
 		}
 	}
 	for _, a := range pair {
-		vm.approvals = append(vm.approvals, approval{k, a.Version, a.ID, a.Digest, false})
+		vm.approvals = append(vm.approvals, approval{kind: k, version: a.Version, id: a.ID, digest: a.Digest})
 	}
 	return []string{pair[0].Version, pair[1].Version}, Issue{}
 }

@@ -103,7 +103,7 @@ func (s *Supervisor) startup(ctx context.Context, r *run, candidate *corestore.P
 		return problem(code)
 	}
 	caps := r.driver.Capabilities(in.caps)
-	if !caps.Verified || r.plan.Observe && !caps.ClashAPI && !caps.Stats {
+	if !caps.Verified || r.plan.Observe && !caps.ClashAPI && !caps.Stats || r.plan.TUN && !caps.TUN {
 		return problem(Unsupported)
 	}
 	s.mu.Lock()

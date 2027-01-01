@@ -47,8 +47,10 @@ type headers struct {
 	Host string `json:"Host"`
 }
 type singRoute struct {
-	Rules []singRule `json:"rules,omitempty"`
-	Final string     `json:"final,omitempty"`
+	AutoDetect bool       `json:"auto_detect_interface,omitempty"`
+	Resolver   string     `json:"default_domain_resolver,omitempty"`
+	Rules      []singRule `json:"rules,omitempty"`
+	Final      string     `json:"final,omitempty"`
 }
 type singRule struct {
 	Inbound  []string `json:"inbound,omitempty"`
@@ -134,7 +136,7 @@ func (r resolved) sing(secret string) singConfig {
 		c.Route.Rules = append(c.Route.Rules, rr)
 	}
 	if r.targets[0] == catalog.Reject {
-		// reject is an action, not an outbound tag. Cover the entire sole inbound.
+		// Reject is an action. withTun extends this to both inbounds.
 		c.Route.Rules = append(c.Route.Rules, singRule{Inbound: []string{"local"}, Action: "reject"})
 	} else {
 		c.Route.Final = tag(r.targets[0])

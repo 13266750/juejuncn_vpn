@@ -36,6 +36,7 @@ func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (re
 	for _, entry := range s.Installed {
 		if entry.Version == s.Selected && corestore.ValidVersion(s.Selected) && entry.Capabilities.Verified {
 			v := render.Version{Number: s.Selected, Capabilities: engine.Capabilities{Verified: true, Mixed: kind == engine.SingBox}}
+			v.Capabilities.TUN = kind == engine.SingBox && entry.Capabilities.TUN
 			if m.opts.Features != nil {
 				v.Features = m.opts.Features(kind, s.Selected)
 			}
@@ -185,6 +186,13 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 		return managedIssue("canceled")
 	}
 	record := managedRecord{Schema: 1, Operation: j.id, Old: good, Target: target}
+	return m.replaceManaged(j, record, prior, s, plan, keepOwner, nil)
+}
+
+// A mode change keeps the running revision even if an unapplied candidate
+// exists. It crosses the same stop, commit and one-shot rollback boundaries.
+func (m *ManagedCoordinator) replaceManaged(j *managedJob, record managedRecord, prior *managedRun, s catalog.Snapshot, plan render.Plan, keepOwner bool, change *managedTunPlan) Issue {
+	var p Issue
 	if p = m.persist(record, prepared); p.Code != "" {
 		return p
 	}
@@ -193,9 +201,22 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 		return managedIssue("canceled")
 	}
 	if keepOwner {
+		if change != nil {
+			if p = m.recheckTun(j, change); p.Code != "" {
+				m.persist(record, aborted)
+				return p
+			}
+		}
 		m.mu.Lock()
 		p = m.checkLocked(j)
+		if p.Code == "" && change != nil {
+			if entry, e := m.proxyEntryLocked(j.cursor.Generation); e.Code != "" || entry != change.entry {
+				p = managedIssue("stale_generation")
+			}
+		}
 		if p.Code == "" {
+			j.name = "apply"
+			m.problem, m.rollback, m.rolledBack = Issue{}, Issue{}, false
 			m.rotateLocked()
 			j.cursor = m.cursor
 		}
@@ -205,12 +226,25 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 			return p
 		}
 	}
-	// Restore before asking the supervisor to revoke the old process.
-	if p = m.stopRun(); p.Code != "" {
+	// TUN changes already proved there is no owned proxy. Never adopt or
+	// restore a newly appearing transaction on this path.
+	if change == nil {
+		p = m.stopRun()
+	} else {
+		p = m.stopCore()
+	}
+	if p.Code != "" {
 		return p
 	}
-	if p = m.persist(record, oldStopped); p.Code == "" {
+	p = m.persist(record, oldStopped)
+	if p.Code == "" && change != nil && change.enable {
+		p = m.armTun(j, change)
+	}
+	if p.Code == "" {
 		p = m.launchManaged(j.ctx, s, plan)
+	}
+	if p.Code == "" && change != nil && change.enable {
+		p = m.verifyTun(j, change)
 	}
 	if p.Code == "" {
 		p = m.persist(record, newReady)
@@ -221,7 +255,14 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 	if p.Code == "" {
 		return Issue{}
 	}
-	m.recoverManaged(j, record, prior != nil, p)
+	m.recoverManaged(j, record, prior != nil && !prior.tun, p)
+	m.mu.Lock()
+	warning := m.tunWarning
+	m.mu.Unlock()
+	if warning.Code != "" {
+		warning.Cause = p.Code
+		return warning
+	}
 	return p
 }
 
@@ -266,7 +307,7 @@ func (m *ManagedCoordinator) launchManaged(ctx context.Context, s catalog.Snapsh
 	config, input, err := prepareManagedConfig(m.runtime, plan, s.Settings.Ports)
 	if config != nil {
 		m.mu.Lock()
-		m.live = &managedRun{target: target, config: config}
+		m.live = &managedRun{target: target, config: config, tun: plan.Summary().Mode == render.TUN}
 		m.mu.Unlock()
 	}
 	if err != nil {
@@ -308,7 +349,8 @@ func (m *ManagedCoordinator) commitManaged(j *managedJob, record managedRecord) 
 	m.mu.Lock()
 	if p = m.checkLocked(j); p.Code == "" {
 		v := m.engine.Snapshot()
-		if s.Active.ProfileID != record.Target.ProfileID || !matchesReady(v, record.Target) || v.Generation != m.live.generation {
+		if (s.Revision == record.Target.Revision && s.Active.ProfileID != record.Target.ProfileID) ||
+			!matchesReady(v, record.Target) || v.Generation != m.live.generation || m.live.tun && !v.Capabilities.TUN {
 			p = managedIssue("stale_generation")
 		} else {
 			j.sealed = true
@@ -333,6 +375,10 @@ func (m *ManagedCoordinator) stopRun() Issue {
 	if p := m.releaseProxy(); p.Code != "" {
 		return p
 	}
+	return m.stopCore()
+}
+
+func (m *ManagedCoordinator) stopCore() Issue {
 	m.mu.Lock()
 	r := m.live
 	m.mu.Unlock()
@@ -346,6 +392,13 @@ func (m *ManagedCoordinator) stopRun() Issue {
 	if !m.engine.Idle() {
 		p := managedIssue("owner_unknown")
 		m.block(p, false)
+		return p
+	}
+	return m.finishStopped(r, false)
+}
+
+func (m *ManagedCoordinator) finishStopped(r *managedRun, explicit bool) Issue {
+	if p := m.cleanTun(r, explicit); p.Code != "" {
 		return p
 	}
 	if r != nil {
@@ -387,6 +440,9 @@ func (m *ManagedCoordinator) watchManaged(r *managedRun) {
 		}
 		m.mu.Unlock()
 		m.entryLost(r.generation)
+		if p := m.cleanTun(r, false); p.Code != "" {
+			return
+		}
 		ok := r.config.remove()
 		m.mu.Lock()
 		if m.live == r {
@@ -405,11 +461,18 @@ func (m *ManagedCoordinator) watchManaged(r *managedRun) {
 func (m *ManagedCoordinator) recoverManaged(j *managedJob, record managedRecord, wasRunning bool, cause Issue) {
 	m.mu.Lock()
 	blocked := m.recoveryLocked().Code != ""
+	uncommittedTun := m.live != nil && m.live.tun
 	m.mu.Unlock()
 	if blocked && m.engine.Snapshot().Phase == engine.RecoveryRequired {
 		return
 	}
-	if m.stopRun().Code != "" || blocked {
+	// An uncommitted tunnel must stop even if a foreign proxy transaction
+	// appeared meanwhile. Its network journal survives the proxy barrier.
+	stop := m.stopRun
+	if uncommittedTun {
+		stop = m.stopCore
+	}
+	if stop().Code != "" || blocked {
 		return
 	}
 	if !wasRunning || cause.Code == "canceled" || j.ctx.Err() != nil {

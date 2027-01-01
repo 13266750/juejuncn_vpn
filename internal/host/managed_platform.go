@@ -7,6 +7,7 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/engine"
 	"github.com/13266750/juejuncn_vpn/internal/platform/autostart"
 	"github.com/13266750/juejuncn_vpn/internal/platform/sysproxy"
+	"github.com/13266750/juejuncn_vpn/internal/platform/tun"
 )
 
 // Keep the opaque plan and its platform snapshot entirely inside Go.
@@ -23,10 +24,11 @@ type managedProxyAdapter interface {
 type managedPlatform struct {
 	proxy managedProxyAdapter
 	login loginManager
+	tun   tun.Adapter
 }
 
 func nativeManagedPlatform(state string) managedPlatform {
-	return managedPlatform{nativeProxy{sysproxy.New(state)}, autostart.New()}
+	return managedPlatform{proxy: nativeProxy{sysproxy.New(state)}, login: autostart.New(), tun: tun.Native{}}
 }
 
 func (m nativeProxy) previewChecked(t sysproxy.Target) (sysproxy.State, checkedTakeover, sysproxy.Issue) {
@@ -136,9 +138,4 @@ func (m *ManagedCoordinator) autostart(ctx context.Context, cursor ManagedCursor
 		}
 	}
 	return loginView(v, i)
-}
-
-// No TUN writer exists in this stage.
-func (m *ManagedCoordinator) TunStatus() (bool, Issue) {
-	return false, managedIssue("tun_unavailable")
 }
