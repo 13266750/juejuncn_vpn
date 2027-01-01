@@ -1,0 +1,430 @@
+package host
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/13266750/juejuncn_vpn/internal/catalog"
+	"github.com/13266750/juejuncn_vpn/internal/corestore"
+	"github.com/13266750/juejuncn_vpn/internal/engine"
+	"github.com/13266750/juejuncn_vpn/internal/local"
+	"github.com/13266750/juejuncn_vpn/internal/render"
+)
+
+type ManagedPlanPreview struct {
+	ID         string
+	ExpiresAt  time.Time
+	Summary    render.Summary
+	Disconnect bool
+	Impact     string
+}
+
+func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (render.Version, Issue) {
+	s, i := m.registry.Installed(ctx, kind)
+	if ctx.Err() != nil {
+		return render.Version{}, managedIssue("canceled")
+	}
+	switch i.Code {
+	case corestore.NotInstalled, corestore.Unverified:
+		return render.Version{}, Issue{}
+	case "":
+	default:
+		return render.Version{}, managedIssue("integrity_failed")
+	}
+	for _, entry := range s.Installed {
+		if entry.Version == s.Selected && corestore.ValidVersion(s.Selected) && entry.Capabilities.Verified {
+			v := render.Version{Number: s.Selected, Capabilities: engine.Capabilities{Verified: true, Mixed: kind == engine.SingBox}}
+			if m.opts.Features != nil {
+				v.Features = m.opts.Features(kind, s.Selected)
+			}
+			return v, Issue{}
+		}
+	}
+	return render.Version{}, Issue{}
+}
+
+func (m *ManagedCoordinator) resolve(ctx context.Context, s catalog.Snapshot, kind string, reusable string) (render.Plan, render.Summary, Issue) {
+	if err := local.CheckPrivate(m.runtime, true); err != nil {
+		return render.Plan{}, render.Summary{}, managedStorageIssue(err)
+	}
+	o := render.Options{Mode: render.Manual, Kind: kind, UDPAvailable: m.opts.UDPAvailable}
+	var p Issue
+	if kind != catalog.Xray {
+		if o.SingBox, p = m.selected(ctx, engine.SingBox); p.Code != "" {
+			return render.Plan{}, render.Summary{}, p
+		}
+	}
+	if kind != catalog.SingBox {
+		if o.Xray, p = m.selected(ctx, engine.Xray); p.Code != "" {
+			return render.Plan{}, render.Summary{}, p
+		}
+	}
+	summary, e := render.Recommend(s, o)
+	if e != nil {
+		return render.Plan{}, summary, managedIssue(e.Code)
+	}
+	if problem := m.engine.CheckSwitchPorts(ctx, reusable, engine.Kind(summary.Kind), s.Settings.Ports, false); problem.Code != "" {
+		return render.Plan{}, summary, managedIssue(string(problem.Code))
+	}
+	plan, e := render.Build(s, o)
+	if e != nil {
+		return render.Plan{}, summary, managedIssue(e.Code)
+	}
+	return plan, summary, Issue{}
+}
+
+func (m *ManagedCoordinator) PreviewApply(ctx context.Context, cursor ManagedCursor, kind string) (out ManagedPlanPreview, issue Issue) {
+	j, p := m.begin(ctx, cursor, "preview")
+	if p.Code != "" {
+		return out, p
+	}
+	defer m.finish(j, &issue)
+	s, p := m.loadManaged(j)
+	if p.Code != "" {
+		return out, p
+	}
+	var reuse string
+	m.mu.Lock()
+	if m.live != nil {
+		reuse = m.live.generation
+		out.Disconnect = true
+		out.Impact = "切换会中断连接，期间可能恢复原网络路径。只恢复本地入口，不自动接管系统代理。"
+	}
+	m.mu.Unlock()
+	_, out.Summary, p = m.resolve(j.ctx, s, kind, reuse)
+	if p.Code != "" {
+		return out, p
+	}
+	out.ID, out.ExpiresAt = j.id, m.opts.Now().Add(time.Minute)
+	bound := out
+	bound.Summary.Listeners = slices.Clone(out.Summary.Listeners)
+	return out, m.publish(j, &managedPreview{expires: out.ExpiresAt, plan: &bound})
+}
+
+func (m *ManagedCoordinator) Start(ctx context.Context, cursor ManagedCursor, preview string) Issue {
+	return m.applyManaged(ctx, cursor, preview, true)
+}
+
+func (m *ManagedCoordinator) ApplyPlan(ctx context.Context, cursor ManagedCursor, preview string) Issue {
+	return m.applyManaged(ctx, cursor, preview, false)
+}
+
+func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCursor, id string, startOnly bool) (issue Issue) {
+	j, p := m.begin(ctx, cursor, "confirm")
+	if p.Code != "" {
+		return p
+	}
+	defer m.finish(j, &issue)
+	preview, p := m.consume(j, id, true)
+	if p.Code != "" {
+		return p
+	}
+	m.mu.Lock()
+	prior, good := m.live, m.lastGood
+	if startOnly && prior != nil || preview.plan.Disconnect != (prior != nil) {
+		m.mu.Unlock()
+		return managedIssue("busy")
+	}
+	if p = m.checkLocked(j); p.Code != "" {
+		m.mu.Unlock()
+		return p
+	}
+	// Rejected or replayed confirmations must not overwrite the actual
+	// attempt's result, even if submitted with a freshly read cursor.
+	j.name = "apply"
+	m.rotateLocked()
+	j.cursor = m.cursor
+	m.problem, m.rollback, m.rolledBack = Issue{}, Issue{}, false
+	m.mu.Unlock()
+
+	s, p := m.loadManaged(j)
+	if p.Code != "" {
+		return p
+	}
+	reuse := ""
+	if prior != nil {
+		reuse = prior.generation
+	}
+	plan, summary, p := m.resolve(j.ctx, s, preview.plan.Summary.Kind, reuse)
+	if p.Code != "" {
+		return p
+	}
+	target := targetOf(summary)
+	if target != targetOf(preview.plan.Summary) || !slices.Equal(summary.Listeners, preview.plan.Summary.Listeners) ||
+		prior != nil && prior.target.Kind == target.Kind && prior.target.Version != target.Version {
+		return managedIssue("revision_conflict")
+	}
+	if j.ctx.Err() != nil {
+		return managedIssue("canceled")
+	}
+	record := managedRecord{Schema: 1, Operation: j.id, Old: good, Target: target}
+	if p = m.persist(record, prepared); p.Code != "" {
+		return p
+	}
+	if j.ctx.Err() != nil {
+		m.persist(record, aborted)
+		return managedIssue("canceled")
+	}
+	// Supervisor owns restoration, exit, listener verification and lease
+	// release. A hook failure retains the old process and blocks any launch.
+	if p = m.stopRun(); p.Code != "" {
+		return p
+	}
+	if p = m.persist(record, oldStopped); p.Code == "" {
+		p = m.launchManaged(j.ctx, s, plan)
+	}
+	if p.Code == "" {
+		p = m.persist(record, newReady)
+	}
+	if p.Code == "" {
+		p = m.commitManaged(j, record)
+	}
+	if p.Code == "" {
+		return Issue{}
+	}
+	m.recoverManaged(j, record, prior != nil, p)
+	return p
+}
+
+// A failed write can mean the rename already succeeded. Read the actual
+// commit point exactly once, never replay a write whose result is unknown.
+func (m *ManagedCoordinator) persist(record managedRecord, stage string) Issue {
+	record.Stage = stage
+	before, err := m.journal.read()
+	if err == nil && before == m.record {
+		writeErr := m.journal.write(record)
+		actual, readErr := m.journal.read()
+		switch {
+		case readErr == nil && actual == record:
+			m.record = record
+			return Issue{}
+		case readErr == nil && actual == before && writeErr != nil:
+			return managedStorageIssue(writeErr)
+		}
+	}
+	p := managedIssue("commit_unconfirmed")
+	m.block(p, true)
+	return p
+}
+
+func matchesReady(v engine.Snapshot, t managedTarget) bool {
+	e := v.Evidence
+	return v.CanOperate() && v.Kind == t.Kind && v.Version == t.Version && v.Revision == t.Revision &&
+		e.Kind == t.Kind && e.Version == t.Version && e.Revision == t.Revision && e.HTTP != 0 && e.SOCKS != 0
+}
+
+func (m *ManagedCoordinator) launchManaged(ctx context.Context, s catalog.Snapshot, plan render.Plan) Issue {
+	if ctx.Err() != nil {
+		return managedIssue("canceled")
+	}
+	if !m.engine.Idle() {
+		return managedIssue("busy")
+	}
+	target := targetOf(plan.Summary())
+	if p := m.engine.CheckSwitchPorts(ctx, "", target.Kind, s.Settings.Ports, false); p.Code != "" {
+		return managedIssue(string(p.Code))
+	}
+	config, input, err := prepareManagedConfig(m.runtime, plan, s.Settings.Ports)
+	if config != nil {
+		m.mu.Lock()
+		m.live = &managedRun{target: target, config: config}
+		m.mu.Unlock()
+	}
+	if err != nil {
+		return managedStorageIssue(err)
+	}
+	if ctx.Err() != nil {
+		return managedIssue("canceled")
+	}
+	p := m.engine.Start(ctx, input)
+	v := m.engine.Snapshot()
+	if v.Phase == engine.RecoveryRequired {
+		recovery := managedIssue(string(v.Problem.Code))
+		m.block(recovery, false)
+		return recovery
+	}
+	if p.Code != "" {
+		return managedIssue(string(p.Code))
+	}
+	socks := input.Ports.SOCKS
+	if input.Kind == engine.SingBox {
+		socks = input.Ports.HTTP
+	}
+	if !matchesReady(v, target) || int(v.Evidence.HTTP) != input.Ports.HTTP || int(v.Evidence.SOCKS) != socks {
+		return managedIssue("probe_timeout")
+	}
+	m.mu.Lock()
+	m.live.generation = v.Generation
+	m.mu.Unlock()
+	return Issue{}
+}
+
+func (m *ManagedCoordinator) commitManaged(j *managedJob, record managedRecord) Issue {
+	s, p := m.loadManaged(j)
+	if p.Code != "" {
+		return p
+	}
+	m.mu.Lock()
+	if p = m.checkLocked(j); p.Code == "" {
+		v := m.engine.Snapshot()
+		if s.Active.ProfileID != record.Target.ProfileID || !matchesReady(v, record.Target) || v.Generation != m.live.generation {
+			p = managedIssue("stale_generation")
+		} else {
+			j.sealed = true
+		}
+	}
+	m.mu.Unlock()
+	if p.Code != "" {
+		return p
+	}
+	if p = m.persist(record, committed); p.Code != "" {
+		return p
+	}
+	m.mu.Lock()
+	m.lastGood = record.Target
+	r := m.live
+	m.mu.Unlock()
+	go m.watchManaged(r)
+	return Issue{}
+}
+
+func (m *ManagedCoordinator) stopRun() Issue {
+	m.mu.Lock()
+	r := m.live
+	m.mu.Unlock()
+	if !m.engine.Idle() {
+		if p := m.engine.Stop(context.Background()); p.Code != "" {
+			issue := managedIssue(string(p.Code))
+			m.block(issue, false)
+			return issue
+		}
+	}
+	if !m.engine.Idle() {
+		p := managedIssue("owner_unknown")
+		m.block(p, false)
+		return p
+	}
+	if r != nil {
+		if !r.config.remove() {
+			p := managedIssue("cleanup_pending")
+			m.block(p, false)
+			return p
+		}
+		m.mu.Lock()
+		if m.live == r {
+			m.live = nil
+		}
+		m.mu.Unlock()
+	}
+	return Issue{}
+}
+
+// Autonomous exits revoke the cursor and clean only the finished run. A
+// concurrent explicit stop/switch owns the same cleanup through stopRun.
+func (m *ManagedCoordinator) watchManaged(r *managedRun) {
+	<-m.engine.Finished(r.generation)
+	for {
+		m.mu.Lock()
+		if m.live != r || m.drain != nil {
+			m.mu.Unlock()
+			return
+		}
+		if j := m.job; j != nil && j.name == "apply" {
+			m.mu.Unlock()
+			<-j.done
+			continue
+		}
+		m.rotateLocked()
+		v := m.engine.Snapshot()
+		if !m.engine.Idle() {
+			m.recovery = managedIssue(string(v.Problem.Code))
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Unlock()
+		ok := r.config.remove()
+		m.mu.Lock()
+		if m.live == r {
+			if ok {
+				m.live = nil
+				m.problem = managedIssue(string(v.Problem.Code))
+			} else {
+				m.recovery = managedIssue("cleanup_pending")
+			}
+		}
+		m.mu.Unlock()
+		return
+	}
+}
+
+func (m *ManagedCoordinator) recoverManaged(j *managedJob, record managedRecord, wasRunning bool, cause Issue) {
+	m.mu.Lock()
+	blocked := m.recovery.Code != ""
+	m.mu.Unlock()
+	if blocked && m.engine.Snapshot().Phase == engine.RecoveryRequired {
+		return
+	}
+	if m.stopRun().Code != "" || blocked {
+		return
+	}
+	if !wasRunning || cause.Code == "canceled" || j.ctx.Err() != nil {
+		m.persist(record, aborted)
+		return
+	}
+	m.mu.Lock()
+	if m.drain != nil || j.ctx.Err() != nil {
+		m.mu.Unlock()
+		return
+	}
+	m.rotateLocked()
+	j.cursor = m.cursor
+	j.sealed = false // a known failed commit may still be canceled during rollback
+	m.mu.Unlock()
+	p := m.rollbackManaged(j.ctx, record.Old)
+	if p.Code == "" {
+		m.mu.Lock()
+		p = m.checkLocked(j)
+		if p.Code == "" {
+			j.sealed = true
+			m.rolledBack = true
+		}
+		m.mu.Unlock()
+	}
+	if p.Code != "" {
+		if m.engine.Snapshot().Phase != engine.RecoveryRequired {
+			m.stopRun()
+		}
+		if j.ctx.Err() == nil && p.Code != "canceled" {
+			m.mu.Lock()
+			m.rollback = p
+			if m.recovery.Code == "" {
+				m.recovery = managedIssue("rollback_failed")
+			}
+			m.mu.Unlock()
+		} else if m.engine.Idle() {
+			m.persist(record, aborted)
+		}
+		return
+	}
+	m.mu.Lock()
+	r := m.live
+	m.mu.Unlock()
+	go m.watchManaged(r)
+	m.persist(record, aborted)
+}
+
+func (m *ManagedCoordinator) rollbackManaged(ctx context.Context, old managedTarget) Issue {
+	s, err := m.store.Revision(old.Revision)
+	if err != nil || old.Revision == 0 || s.Active.ProfileID != old.ProfileID || s.Settings.Observe {
+		return managedIssue("revision_conflict")
+	}
+	plan, summary, p := m.resolve(ctx, s, string(old.Kind), "")
+	if p.Code != "" {
+		return p
+	}
+	if targetOf(summary) != old {
+		return managedIssue("revision_conflict")
+	}
+	return m.launchManaged(ctx, s, plan)
+}

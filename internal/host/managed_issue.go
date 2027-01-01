@@ -1,0 +1,79 @@
+package host
+
+import (
+	"errors"
+
+	"github.com/13266750/juejuncn_vpn/internal/catalog"
+	"github.com/13266750/juejuncn_vpn/internal/engine"
+	"github.com/13266750/juejuncn_vpn/internal/local"
+)
+
+// Only fixed codes and local text leave the managed boundary. In particular
+// never forward a parser field, URL, hook error or backend diagnostic.
+func managedIssue(code string) Issue {
+	p := Issue{Code: code}
+	switch code {
+	case "":
+	case "busy", "stale_generation", "revision_conflict", "preview_expired":
+		p.Hint = "状态已变化或预览已失效，请刷新后重新确认。"
+	case "canceled":
+		p.Hint = "操作已取消，请回读当前状态。"
+	case "source_timeout", "source_unavailable":
+		p.Hint, p.Retryable = "暂时无法获取来源，已保留原修订，请稍后重试。", true
+	case "source_conflict":
+		p.Hint = "来源重复或分组、规则无法安全合并，请拆分配置或明确只导入节点。"
+	case "invalid_reference":
+		p.Hint = "所选节点或规则目标已失效，请重新选择后再更新。"
+	case "unsupported_field", "format_required", "udp_unavailable", "invalid_listener":
+		p.Hint = "字段、格式、网络能力或入口设置不受支持，请调整后重新预览。"
+	case "unsafe_input", "input_limit", "catalog_limit":
+		p.Hint = "输入未通过安全或容量检查，已保留原修订。"
+	case "engine_conflict":
+		p.Hint = "来源格式、所选节点与规则需要不同内核，请调整选择。"
+	case "version_unverified":
+		p.Hint = "请安装并选择已验证所需能力的内核版本。"
+	case "stats_unavailable":
+		p.Hint = "当前模式未启用统计，请关闭观测后重试。"
+	case "unsafe_path", "secure_storage_unavailable", "storage_unavailable":
+		p.Hint = "私有存储不可用，请检查目录和权限。"
+	case "commit_unconfirmed":
+		p.Hint = "无法确认提交结果，请保留现场并检查恢复记录。"
+	case "apply_interrupted":
+		p.Hint = "上次应用未提交，已保留原成功修订，请重新预览。"
+	case "rollback_failed":
+		p.Hint = "新配置未生效，旧入口未恢复，请检查版本和端口并手动恢复。"
+	case "invalid_plan", "integrity_failed", "version_mismatch", "version_timeout",
+		"config_invalid", "check_timeout", "job_failed", "launch_failed", "port_in_use",
+		"listener_missing", "owner_unknown", "listener_replaced", "unexpected_listener",
+		"protocol_failed", "probe_timeout", "process_exited", "stop_timeout",
+		"proxy_recovery_required", "cleanup_pending":
+		p.Hint = (engine.Problem{Code: engine.Code(code)}).Hint()
+		p.Retryable = code == "port_in_use" || code == "probe_timeout" || code == "version_timeout" || code == "check_timeout"
+	default:
+		return managedIssue("config_invalid")
+	}
+	return p
+}
+
+func managedStorageIssue(err error) Issue {
+	switch {
+	case err == nil:
+		return Issue{}
+	case errors.Is(err, catalog.ErrConflict):
+		return managedIssue("revision_conflict")
+	case errors.Is(err, catalog.ErrUncertain):
+		return managedIssue("commit_unconfirmed")
+	case errors.Is(err, catalog.ErrProtection):
+		return managedIssue("secure_storage_unavailable")
+	case errors.Is(err, catalog.ErrLimit):
+		return managedIssue("catalog_limit")
+	case errors.Is(err, catalog.ErrIntegrity):
+		return managedIssue("integrity_failed")
+	case errors.Is(err, local.ErrUnsafe):
+		return managedIssue("unsafe_path")
+	case errors.Is(err, local.ErrLocked):
+		return managedIssue("busy")
+	default:
+		return managedIssue("storage_unavailable")
+	}
+}
