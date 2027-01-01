@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -35,6 +36,44 @@ func TestRewrittenManifestCannotBlessChanges(t *testing.T) {
 	must(t, root.WriteFile(stateFile, data, 0600))
 	_, i = r.Installed(t.Context(), Xray)
 	expect(t, i, InvalidState)
+}
+
+func TestManagedSingBoxManifest(t *testing.T) {
+	const v = "1.14.12"
+	const dir = "sing-box-1.14.12-windows-amd64/"
+	const dll = dir + "libcronet.dll"
+	ctx := t.Context()
+	r := manager(t).Managed()
+	o := serveManaged(t, r, SingBox, v, singBoxZip(t, v, []byte("fixture")))
+	_, i := r.Install(ctx, o, nil)
+	expect(t, i, "")
+	root, i := r.open(SingBox, false)
+	expect(t, i, "")
+	defer root.Close()
+	m, i := loadManifest(root, SingBox)
+	expect(t, i, "")
+	rec := &m.Records[0]
+	idx := slices.IndexFunc(rec.Files, func(f fingerprint) bool { return f.Name == dll })
+	if idx < 0 || rec.Files[idx].Size != int64(len("fixture")) || !validDigest(rec.Files[idx].Digest) {
+		t.Fatal("missing runtime dependency fingerprint")
+	}
+	for _, name := range []string{"libcronet.dll", dir + "sub/libcronet.dll", dir + "Libcronet.dll", dir + "other.dll"} {
+		rec.Files[idx].Name = name
+		if m.valid(SingBox) {
+			t.Fatalf("manifest accepted %s", name)
+		}
+	}
+
+	// Recompute the local inventory after replacing the DLL. The retained
+	// ZIP still binds the selection to the original dependency bytes.
+	must(t, root.WriteFile(filepath.Join(v, filepath.FromSlash(dll)), []byte("changed"), 0600))
+	rec.Files, i = inventory(ctx, root, v, rec.Program, nil)
+	expect(t, i, "")
+	data, err := json.Marshal(m)
+	must(t, err)
+	must(t, root.WriteFile(stateFile, data, 0600))
+	_, i = r.SetActive(ctx, SingBox, v, m.Revision, gateOK())
+	expect(t, i, InvalidInstall)
 }
 
 func TestUnknownNamespaceAndStagePreserved(t *testing.T) {

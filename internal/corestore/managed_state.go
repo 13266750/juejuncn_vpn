@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -64,6 +65,7 @@ func (m manifest) valid(k Kind) bool {
 			return false
 		}
 		seen[rec.Version] = true
+		programDir, _ := path.Split(rec.Program)
 		found := false
 		names := map[string]archiveName{}
 		for _, f := range rec.Files[1:] {
@@ -74,7 +76,7 @@ func (m manifest) valid(k Kind) bool {
 			}
 			if !dir && f.Name == rec.Program {
 				found = true
-			} else if !dir && !p.allowsCompanion(f.Name) {
+			} else if !dir && !p.allowsCompanion(programDir, f.Name) {
 				return false
 			}
 		}

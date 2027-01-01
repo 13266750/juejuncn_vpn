@@ -145,21 +145,30 @@ func TestManagedCancel(t *testing.T) {
 }
 
 func TestInterruptedPublication(t *testing.T) {
+	const v = "2.0.0"
+	t.Run(string(Xray), func(t *testing.T) {
+		testInterruptedPublication(t, Xray, v, managedZip(t, Xray, v))
+	})
+	t.Run(string(SingBox), func(t *testing.T) {
+		testInterruptedPublication(t, SingBox, v, singBoxZip(t, v, []byte("fixture")))
+	})
+}
+
+func testInterruptedPublication(t *testing.T, k Kind, v string, data []byte) {
+	p, _ := provider(k)
 	for step := 0; step <= 4; step++ {
 		r := manager(t).Managed()
-		v := "2.0.0"
-		o := serveManaged(t, r, Xray, v, managedZip(t, Xray, v))
-		p, _ := provider(Xray)
-		root, i := r.open(Xray, true)
+		o := serveManaged(t, r, k, v, data)
+		root, i := r.open(k, true)
 		expect(t, i, "")
-		old, i := loadManifest(root, Xray)
+		old, i := loadManifest(root, k)
 		expect(t, i, "")
 		expect(t, ensureDir(root, downloads), "")
 		s, i := newStage(root)
 		expect(t, i, "")
 		rec, i := r.prepare(t.Context(), s, p, o, func(Phase, int64) {})
 		expect(t, i, "")
-		next := manifest{1, Xray, 1, "", []managedRecord{rec}}
+		next := manifest{1, k, 1, "", []managedRecord{rec}}
 		expect(t, stageCommit(s, old, next, v), "")
 		if step >= 1 {
 			must(t, root.Rename(s.archive(), filepath.Join(downloads, v)))
@@ -179,18 +188,83 @@ func TestInterruptedPublication(t *testing.T) {
 		i = reopened.Recover(t.Context())
 		if step == 4 {
 			expect(t, i, RecoveryRequired)
-			if _, err := os.Stat(filepath.Join(r.manager.dir, "xray", v, "foreign")); err != nil {
+			if _, err := os.Stat(filepath.Join(r.manager.dir, string(k), v, "foreign")); err != nil {
 				t.Fatal("foreign object removed")
 			}
 			continue
 		}
 		expect(t, i, "")
 		expect(t, reopened.Recover(t.Context()), "")
-		snap, i := reopened.Installed(t.Context(), Xray)
+		snap, i := reopened.Installed(t.Context(), k)
 		expect(t, i, "")
 		if (snap.Revision == 1) != (step == 3) {
 			t.Fatal("wrong crash recovery result")
 		}
+	}
+}
+
+// The official ZIP lists the runtime dependency before the entry point.
+func singBoxZip(t *testing.T, v string, dll []byte) []byte {
+	t.Helper()
+	dir := "sing-box-" + v + "-windows-amd64/"
+	return makeZip(t,
+		entry{dir + "libcronet.dll", dll, 0700},
+		entry{dir + "LICENSE", []byte("fixture"), 0600},
+		entry{dir + "sing-box.exe", peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700})
+}
+
+func TestManagedSingBoxPackage(t *testing.T) {
+	const v = "1.14.13"
+	const dir = "sing-box-1.14.13-windows-amd64/"
+	const dll = dir + "libcronet.dll"
+	ctx := t.Context()
+	r := manager(t).Managed()
+	o := serveManaged(t, r, SingBox, v, singBoxZip(t, v, []byte("fixture")))
+	result, i := r.Install(ctx, o, nil)
+	expect(t, i, "")
+	expect(t, result.Warning, "")
+	expect(t, r.Recover(ctx), "")
+	selected, i := r.SetActive(ctx, SingBox, v, result.Revision, gateOK())
+	expect(t, i, "")
+	p, i := r.Active(ctx, SingBox, v)
+	expect(t, i, "")
+	lease, i := p.Pin(ctx)
+	expect(t, i, "")
+	t.Cleanup(lease.Close)
+	base := filepath.Join(r.manager.dir, string(SingBox), v)
+	if lease.Path() != filepath.Join(base, dir, "sing-box.exe") || !lease.Recheck(ctx) {
+		t.Fatal("unexpected sing-box program or inventory")
+	}
+	extra := filepath.Join(base, dir, "other.dll")
+	must(t, os.WriteFile(extra, []byte("fixture"), 0600))
+	if lease.Recheck(ctx) {
+		t.Fatal("unexpected DLL accepted during lease")
+	}
+	must(t, os.Remove(extra))
+	lease.Close()
+	name := filepath.Join(base, filepath.FromSlash(dll))
+	info, err := os.Stat(name)
+	must(t, err)
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 != 0 {
+		t.Fatal("unexpected runtime dependency permissions")
+	}
+
+	// Keep file identity and length unchanged. Neither an existing Program
+	// nor a fresh selection may be used after the dependency changes.
+	must(t, os.WriteFile(name, []byte("changed"), 0600))
+	_, i = p.Pin(ctx)
+	expect(t, i, InvalidInstall)
+	_, i = r.Active(ctx, SingBox, v)
+	expect(t, i, InvalidInstall)
+	_, i = r.SetActive(ctx, SingBox, v, selected.Revision, gateOK())
+	expect(t, i, InvalidInstall)
+	must(t, os.Remove(name))
+	_, i = p.Pin(ctx)
+	expect(t, i, InvalidInstall)
+	view, i := r.Installed(ctx, SingBox)
+	expect(t, i, InvalidActive)
+	if view.Selected != "" || len(view.Installed) != 0 {
+		t.Fatal("installation with missing DLL still visible")
 	}
 }
 
@@ -247,9 +321,9 @@ func TestManagedXrayPackage(t *testing.T) {
 func TestManagedRejectsUnapprovedFiles(t *testing.T) {
 	for _, k := range []Kind{SingBox, Xray} {
 		p, _ := provider(k)
-		reject := func(names ...string) {
+		reject := func(program string, names ...string) {
 			t.Helper()
-			files := []entry{{p.exe, []byte("fixture"), 0700}}
+			files := []entry{{program, []byte("fixture"), 0700}}
 			for _, name := range names {
 				files = append(files, entry{name, []byte("fixture"), 0600})
 			}
@@ -257,21 +331,34 @@ func TestManagedRejectsUnapprovedFiles(t *testing.T) {
 			z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 			must(t, err)
 			if _, i := inspectManaged(z.File, p, "1.0.0"); i.Code != UnsafeArchive {
-				t.Fatalf("%s accepted unsafe files %v or returned wrong issue %q", k, names, i.Code)
+				t.Fatalf("%s accepted unsafe files %v or returned wrong issue %q", program, names, i.Code)
 			}
 		}
-		for _, name := range []string{"other.dll", "other.ps1", "other.vbs", "other.cmd", "xray_no_window.bat"} {
-			reject(name)
+		const dir = "sing-box-1.0.0-windows-amd64/"
+		const dll = dir + "libcronet.dll"
+		for _, name := range []string{"libcronet.dll", dll, "other.dll", "other.ps1", "other.vbs", "other.cmd", "xray_no_window.bat"} {
+			reject(p.exe, name)
 		}
 		for _, name := range []string{"wintun.dll", "xray_no_window.ps1", "xray_no_window.vbs", "xray_no_window.cmd"} {
-			reject("sub/" + name)
-			reject(strings.ToUpper(name))
+			reject(p.exe, "sub/"+name)
+			reject(p.exe, strings.ToUpper(name))
 			if k == SingBox {
-				reject(name)
+				reject(p.exe, name)
 			} else {
-				reject(name, name)
-				reject(name, strings.ToUpper(name))
+				reject(p.exe, name, name)
+				reject(p.exe, name, strings.ToUpper(name))
 			}
+		}
+		if k == SingBox {
+			for _, name := range []string{
+				"libcronet.dll", "sing-box-1.0.1-windows-amd64/libcronet.dll", dir + "sub/libcronet.dll",
+				dir + "Libcronet.dll", dir + "libcronet.DLL", dir + "libcronet2.dll", dir + "wintun.dll",
+				dir + "xray_no_window.ps1", dir + "xray_no_window.vbs", dir + "xray_no_window.cmd",
+			} {
+				reject(dir+p.exe, name)
+			}
+			reject(dir+p.exe, dll, dll)
+			reject(dir+p.exe, dll, dir+"other.dll")
 		}
 	}
 }

@@ -81,10 +81,13 @@ func centralOK(f io.ReaderAt, size int64) bool {
 	return err == nil && pos == length
 }
 
-// Use the same policy for ZIP entries and manifest readback. Only entry
-// identifies a program. Xray's runtime DLL and unused launcher scripts must
-// match the full, case-sensitive root path and stay in the verified inventory.
-func (p Provider) allowsCompanion(name string) bool {
+// ZIP inspection and manifest readback both derive programDir from the
+// approved entry with path.Split. Only the versioned sing-box layout may
+// carry libcronet.dll. All runtime files stay in the verified inventory.
+func (p Provider) allowsCompanion(programDir, name string) bool {
+	if p.kind == SingBox && programDir != "" && name == programDir+"libcronet.dll" {
+		return true
+	}
 	switch name {
 	case "wintun.dll", "xray_no_window.vbs", "xray_no_window.cmd", "xray_no_window.ps1":
 		return p.kind == Xray
@@ -118,27 +121,23 @@ func inspectManaged(files []*zip.File, p Provider, v string) (string, Issue) {
 			return "", issue(TooLarge)
 		}
 		total += f.UncompressedSize64
-		if dir {
-			continue
-		}
-		if p.entry(v, name) {
+		if !dir && p.entry(v, name) {
 			if program != "" {
 				return "", issue(WrongBinary)
 			}
 			program = name
-		} else if !p.allowsCompanion(name) {
+		}
+	}
+	// A companion may precede the executable in the ZIP.
+	programDir, _ := path.Split(program)
+	for _, f := range files {
+		if !strings.HasPrefix(f.Name, programDir) ||
+			!f.Mode().IsDir() && f.Name != program && !p.allowsCompanion(programDir, f.Name) {
 			return "", issue(UnsafeArchive)
 		}
 	}
 	if program == "" {
 		return "", issue(WrongBinary)
-	}
-	if path.Dir(program) != "." {
-		for _, f := range files {
-			if !strings.HasPrefix(f.Name, path.Dir(program)+"/") {
-				return "", issue(UnsafeArchive)
-			}
-		}
 	}
 	return program, Issue{}
 }

@@ -174,8 +174,14 @@ func TestM1CacheInstall(t *testing.T) {
 			for _, v := range []string{"1.2.4", "1.2.3"} {
 				// Different bytes under the same Xray ZIP name, large enough
 				// for multiple reads through the production copy loop.
-				data := makeZip(t, entry{p.exe, peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700},
-					entry{"geoip.dat", bytes.Repeat([]byte(v), 32000), 0600})
+				payload := bytes.Repeat([]byte(v), 32000)
+				var data []byte
+				if k == SingBox {
+					data = singBoxZip(t, v, payload)
+				} else {
+					data = makeZip(t, entry{p.exe, peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700},
+						entry{"geoip.dat", payload, 0600})
+				}
 				row := remote(k, v, data)
 				rows = append(rows, row)
 				must(t, os.Mkdir(filepath.Join(dir, row.Tag), 0700))
