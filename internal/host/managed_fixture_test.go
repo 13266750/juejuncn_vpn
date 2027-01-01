@@ -93,6 +93,9 @@ type fakeManagedEngine struct {
 	restore                              func() engine.Code
 	refresh                              func() engine.Code
 	check                                func(string) engine.Code
+	verify                               func(string, engine.Listener) bool
+	allowObservation                     bool
+	observationConflict                  bool
 	overlap, unsafeConfig, wrongEvidence bool
 }
 
@@ -122,11 +125,24 @@ func (f *fakeManagedEngine) Finished(gen string) <-chan struct{} {
 	close(ch)
 	return ch
 }
-func (f *fakeManagedEngine) CheckSwitchPorts(_ context.Context, gen string, _ engine.Kind, _ engine.Ports, _ bool) engine.Problem {
+func (f *fakeManagedEngine) CheckSwitchPorts(_ context.Context, gen string, _ engine.Kind, _ engine.Ports, observe bool) engine.Problem {
+	if observe && f.observationConflict {
+		return engine.Problem{Code: engine.PortInUse, Purpose: engine.ClashAPI}
+	}
 	if f.check != nil {
 		return engine.Problem{Code: f.check(gen)}
 	}
 	return engine.Problem{}
+}
+func (f *fakeManagedEngine) VerifyListener(ctx context.Context, gen string, l engine.Listener) bool {
+	v := f.Snapshot()
+	if ctx.Err() != nil || !v.CanOperate() || v.Generation != gen {
+		return false
+	}
+	if f.verify != nil {
+		return f.verify(gen, l)
+	}
+	return l.Port == v.Evidence.HTTP && (l.Purpose == engine.Mixed || l.Purpose == engine.HTTP)
 }
 func (f *fakeManagedEngine) Start(ctx context.Context, p engine.Plan) engine.Problem {
 	f.mu.Lock()
@@ -136,7 +152,7 @@ func (f *fakeManagedEngine) Start(ctx context.Context, p engine.Plan) engine.Pro
 		return engine.Problem{Code: engine.Busy}
 	}
 	b, err := os.ReadFile(p.Config)
-	if err != nil || !json.Valid(b) || sha256.Sum256(b) != p.ConfigDigest || p.Observe ||
+	if err != nil || !json.Valid(b) || sha256.Sum256(b) != p.ConfigDigest || p.Observe && !f.allowObservation ||
 		filepath.Base(p.Config) != "config.json" || local.CheckPrivate(p.Config, false) != nil ||
 		local.CheckPrivate(filepath.Dir(p.Config), true) != nil {
 		f.unsafeConfig = true
@@ -159,7 +175,7 @@ func (f *fakeManagedEngine) Start(ctx context.Context, p engine.Plan) engine.Pro
 		return engine.Problem{Code: result}
 	}
 	f.view.Phase = engine.Ready
-	f.view.Capabilities = engine.Capabilities{Verified: true, Mixed: p.Kind == engine.SingBox}
+	f.view.Capabilities = engine.Capabilities{Verified: true, Mixed: p.Kind == engine.SingBox, ClashAPI: p.Observe && p.Kind == engine.SingBox}
 	socks := p.Ports.SOCKS
 	if p.Kind == engine.SingBox {
 		socks = p.Ports.HTTP

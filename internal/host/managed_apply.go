@@ -13,11 +13,12 @@ import (
 )
 
 type ManagedPlanPreview struct {
-	ID         string
-	ExpiresAt  time.Time
-	Summary    render.Summary
-	Disconnect bool
-	Impact     string
+	ID          string
+	ExpiresAt   time.Time
+	Summary     render.Summary
+	Disconnect  bool
+	Impact      string
+	Observation Issue
 }
 
 func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (render.Version, Issue) {
@@ -37,6 +38,10 @@ func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (re
 			v := render.Version{Number: s.Selected, Capabilities: engine.Capabilities{Verified: true, Mixed: kind == engine.SingBox}}
 			if m.opts.Features != nil {
 				v.Features = m.opts.Features(kind, s.Selected)
+			}
+			if kind == engine.SingBox && entry.Capabilities.Observation && m.opts.ControlIsolated != nil {
+				v.Capabilities.ClashAPI = true
+				v.ControlIsolated = m.opts.ControlIsolated(kind, s.Selected)
 			}
 			return v, Issue{}
 		}
@@ -60,9 +65,22 @@ func (m *ManagedCoordinator) resolve(ctx context.Context, s catalog.Snapshot, ki
 			return render.Plan{}, render.Summary{}, p
 		}
 	}
+	// Resolve the mandatory plan first. Optional telemetry must never
+	// influence core selection or make an otherwise usable plan fail.
+	requested := s.Settings.Observe
+	s.Settings.Observe = false
 	summary, e := render.Recommend(s, o)
 	if e != nil {
 		return render.Plan{}, summary, managedIssue(e.Code)
+	}
+	if requested && m.opts.ConfirmObservation && summary.Kind == catalog.SingBox && o.SingBox.ControlIsolated {
+		optional, opt := s, o
+		optional.Settings.Observe, opt.ConfirmObservation, opt.Kind = true, true, summary.Kind
+		if plan, err := render.Build(optional, opt); err == nil {
+			if problem := m.engine.CheckSwitchPorts(ctx, reusable, engine.SingBox, s.Settings.Ports, true); problem.Code == "" {
+				return plan, plan.Summary(), Issue{}
+			}
+		}
 	}
 	if problem := m.engine.CheckSwitchPorts(ctx, reusable, engine.Kind(summary.Kind), s.Settings.Ports, false); problem.Code != "" {
 		return render.Plan{}, summary, managedIssue(string(problem.Code))
@@ -96,6 +114,9 @@ func (m *ManagedCoordinator) PreviewApply(ctx context.Context, cursor ManagedCur
 	if p.Code != "" {
 		return out, p
 	}
+	if s.Settings.Observe && !out.Summary.Observe {
+		out.Observation = managedIssue("stats_unavailable")
+	}
 	out.ID, out.ExpiresAt = j.id, m.opts.Now().Add(time.Minute)
 	bound := out
 	bound.Summary.Listeners = slices.Clone(out.Summary.Listeners)
@@ -116,7 +137,7 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 		return p
 	}
 	defer m.finish(j, &issue)
-	preview, p := m.consume(j, id, true)
+	preview, p := m.consume(j, id)
 	if p.Code != "" {
 		return p
 	}
@@ -222,7 +243,7 @@ func (m *ManagedCoordinator) launchManaged(ctx context.Context, s catalog.Snapsh
 		return managedIssue("busy")
 	}
 	target := targetOf(plan.Summary())
-	if p := m.engine.CheckSwitchPorts(ctx, "", target.Kind, s.Settings.Ports, false); p.Code != "" {
+	if p := m.engine.CheckSwitchPorts(ctx, "", target.Kind, s.Settings.Ports, plan.Summary().Observe); p.Code != "" {
 		return managedIssue(string(p.Code))
 	}
 	config, input, err := prepareManagedConfig(m.runtime, plan, s.Settings.Ports)
@@ -254,8 +275,10 @@ func (m *ManagedCoordinator) launchManaged(ctx context.Context, s catalog.Snapsh
 	if !matchesReady(v, target) || int(v.Evidence.HTTP) != input.Ports.HTTP || int(v.Evidence.SOCKS) != socks {
 		return managedIssue("probe_timeout")
 	}
+	http, nodes, source := m.runServices(s, plan, v)
 	m.mu.Lock()
-	m.live.generation = v.Generation
+	m.live.generation, m.live.http, m.live.nodes, m.live.source = v.Generation, http, nodes, source
+	m.live.socks = v.Evidence.SOCKS
 	m.mu.Unlock()
 	return Issue{}
 }
@@ -416,9 +439,12 @@ func (m *ManagedCoordinator) recoverManaged(j *managedJob, record managedRecord,
 
 func (m *ManagedCoordinator) rollbackManaged(ctx context.Context, old managedTarget) Issue {
 	s, err := m.store.Revision(old.Revision)
-	if err != nil || old.Revision == 0 || s.Active.ProfileID != old.ProfileID || s.Settings.Observe {
+	if err != nil || old.Revision == 0 || s.Active.ProfileID != old.ProfileID {
 		return managedIssue("revision_conflict")
 	}
+	// A rollback only restores the old manual entry, never a controller
+	// that was not part of the newly confirmed preview.
+	s.Settings.Observe = false
 	plan, summary, p := m.resolve(ctx, s, string(old.Kind), "")
 	if p.Code != "" {
 		return p

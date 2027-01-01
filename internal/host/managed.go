@@ -13,6 +13,7 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/corestore"
 	"github.com/13266750/juejuncn_vpn/internal/engine"
 	"github.com/13266750/juejuncn_vpn/internal/local"
+	"github.com/13266750/juejuncn_vpn/internal/observe"
 	"github.com/13266750/juejuncn_vpn/internal/render"
 )
 
@@ -25,6 +26,10 @@ type ManagedOptions struct {
 	UDPAvailable bool
 	Hooks        engine.Hooks
 	Now          func() time.Time
+	// Require opt-in, verified release capability and separate evidence
+	// that this exact controller is isolated from local proxy clients.
+	ConfirmObservation bool
+	ControlIsolated    func(engine.Kind, string) bool
 }
 
 type managedCatalog interface {
@@ -42,6 +47,7 @@ type managedEngine interface {
 	Snapshot() engine.Snapshot
 	Idle() bool
 	CheckSwitchPorts(context.Context, string, engine.Kind, engine.Ports, bool) engine.Problem
+	VerifyListener(context.Context, string, engine.Listener) bool
 	Start(context.Context, engine.Plan) engine.Problem
 	Stop(context.Context) engine.Problem
 	Refresh(context.Context, string) engine.Problem
@@ -63,6 +69,7 @@ type ManagedSnapshot struct {
 	HTTP, SOCKS                       uint16
 	Capabilities                      engine.Capabilities
 	Stale, Closed, RolledBack         bool
+	ObservationEnabled                bool
 	Operation, OperationID            string
 	Problem, Recovery, Rollback       Issue
 }
@@ -81,6 +88,10 @@ type managedRun struct {
 	target     managedTarget
 	generation string
 	config     *managedConfig
+	http       engine.Listener
+	socks      uint16
+	nodes      map[string]testEndpoint
+	source     observe.Source
 }
 
 type managedPreview struct {
@@ -89,6 +100,7 @@ type managedPreview struct {
 	expires   time.Time
 	candidate *catalog.Snapshot
 	plan      *ManagedPlanPreview
+	test      *TestPreview
 	timer     *time.Timer
 }
 
@@ -110,6 +122,10 @@ type ManagedCoordinator struct {
 	live                        *managedRun
 	preview                     *managedPreview
 	job, drain                  *managedJob
+	sampler                     *observe.Sampler
+	test                        *TestJob
+	network                     probeNetwork
+	probeSlots                  chan struct{}
 	closed, frozen, rolledBack  bool
 	problem, recovery, rollback Issue
 }
@@ -172,7 +188,8 @@ func newManaged(base string, store managedCatalog, reg managedRegistry, supervis
 		return nil, managedStorageIssue(err)
 	}
 	m := &ManagedCoordinator{store: store, registry: reg, engine: supervisor, opts: opts, runtime: runDir,
-		journal: diskJournal{dir}, cursor: ManagedCursor{catalog.NewID(), s.Revision}}
+		probeSlots: make(chan struct{}, testConcurrency),
+		journal:    diskJournal{dir}, cursor: ManagedCursor{catalog.NewID(), s.Revision}}
 	record, err := m.journal.read()
 	m.record = record
 	good := record.lastGood()
@@ -215,6 +232,14 @@ func (m *ManagedCoordinator) invalidateLocked() {
 
 func (m *ManagedCoordinator) rotateLocked() {
 	m.invalidateLocked()
+	if m.sampler != nil {
+		m.sampler.SetSamplingVisible(false)
+		m.sampler = nil
+	}
+	if m.job != nil && m.job.name == "test" {
+		m.job.cancel()
+	}
+	m.test = nil
 	m.cursor.Generation = catalog.NewID()
 }
 
@@ -245,6 +270,7 @@ func (m *ManagedCoordinator) Snapshot() ManagedSnapshot {
 		out.RunningRevision, out.Kind, out.Version = r.target.Revision, r.target.Kind, r.target.Version
 		out.RunningProfileID, out.Mode = r.target.ProfileID, render.Manual
 		out.Capabilities = v.Capabilities
+		out.ObservationEnabled = r.source != nil
 		if matchesReady(v, r.target) {
 			out.Host = "127.0.0.1"
 			out.Stale, out.HTTP, out.SOCKS = false, v.Evidence.HTTP, v.Evidence.SOCKS
@@ -306,6 +332,10 @@ func (m *ManagedCoordinator) begin(ctx context.Context, cursor ManagedCursor, na
 func (m *ManagedCoordinator) finish(j *managedJob, result *Issue) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.finishLocked(j, result)
+}
+
+func (m *ManagedCoordinator) finishLocked(j *managedJob, result *Issue) {
 	if !j.sealed && j.ctx.Err() != nil && m.recovery.Code == "" {
 		*result = managedIssue("canceled")
 		if m.preview != nil && m.preview.id == j.id {
@@ -358,12 +388,13 @@ func (m *ManagedCoordinator) publish(j *managedJob, preview *managedPreview) Iss
 	return Issue{}
 }
 
-func (m *ManagedCoordinator) consume(j *managedJob, id string, apply bool) (*managedPreview, Issue) {
+func (m *ManagedCoordinator) consume(j *managedJob, id string) (*managedPreview, Issue) {
 	now := m.opts.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.preview
-	if p == nil || p.id != id || p.cursor != j.cursor || (p.plan != nil) != apply {
+	if p == nil || p.id != id || p.cursor != j.cursor ||
+		!((j.name == "confirm" && p.plan != nil) || (j.name == "save" && p.candidate != nil) || (j.name == "test" && p.test != nil)) {
 		return nil, managedIssue("preview_expired")
 	}
 	m.invalidateLocked()

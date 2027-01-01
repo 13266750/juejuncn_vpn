@@ -1,6 +1,40 @@
 package engine
 
-import "context"
+import (
+	"context"
+	"slices"
+)
+
+// VerifyListener rechecks a single expected listener without sending any
+// traffic or changing the supervisor state. Optional statistics listeners
+// must actually exist before use, even though readiness tolerates absence.
+func (s *Supervisor) VerifyListener(ctx context.Context, generation string, want Listener) bool {
+	s.mu.Lock()
+	r := s.current
+	if r == nil || r.generation != generation || !s.view.CanOperate() || !slices.Contains(r.listeners, want) || !r.child.owns() {
+		s.mu.Unlock()
+		return false
+	}
+	pid := r.child.id.pid
+	s.mu.Unlock()
+
+	rows, code := s.backend.sockets(ctx)
+	if code != OK {
+		return false
+	}
+	found := false
+	for _, row := range rows {
+		if row.port == want.Port {
+			if found || row.pid != pid || row.ip != localIP {
+				return false
+			}
+			found = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return found && ctx.Err() == nil && s.current == r && s.view.CanOperate() && s.view.Generation == generation && r.child.owns()
+}
 
 // CheckSwitchPorts is a read-only preview. Only listeners of this exact
 // ready generation can be reused. Start still checks and reserves all ports.
@@ -28,12 +62,12 @@ func (s *Supervisor) CheckSwitchPorts(ctx context.Context, generation string, k 
 	if !s.CanOperate(generation) {
 		return problem(StaleGeneration)
 	}
-	reusable := make(map[uint16]bool)
+	reusable := make(map[uint16]Purpose)
 	for _, l := range r.listeners {
-		reusable[l.Port] = true
+		reusable[l.Port] = l.Purpose
 	}
 	for _, row := range rows {
-		if row.pid == pid && row.ip == localIP && reusable[row.port] {
+		if row.pid == pid && row.ip == localIP && reusable[row.port] != "" {
 			delete(reusable, row.port)
 			continue
 		}
@@ -43,8 +77,12 @@ func (s *Supervisor) CheckSwitchPorts(ctx context.Context, generation string, k 
 			}
 		}
 	}
-	if len(reusable) != 0 {
-		return problem(MissingListener)
+	for _, purpose := range reusable {
+		// Match readiness: missing optional telemetry must not prevent
+		// switching back to plain manual entries.
+		if purpose != ClashAPI && purpose != Stats {
+			return problem(MissingListener)
+		}
 	}
 	return Problem{}
 }

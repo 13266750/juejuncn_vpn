@@ -33,7 +33,9 @@ func managedIssue(code string) Issue {
 	case "version_unverified":
 		p.Hint = "请安装并选择已验证所需能力的内核版本。"
 	case "stats_unavailable":
-		p.Hint = "当前模式未启用统计，请关闭观测后重试。"
+		p.Hint = "当前统计不可用，请检查观测授权和版本能力。"
+	case "test_unsupported":
+		p.Hint = "请从当前运行计划选择支持 TCP 的节点，或验证当前策略路径。"
 	case "unsafe_path", "secure_storage_unavailable", "storage_unavailable":
 		p.Hint = "私有存储不可用，请检查目录和权限。"
 	case "commit_unconfirmed":

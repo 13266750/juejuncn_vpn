@@ -334,7 +334,7 @@ func (m *ManagedCoordinator) CommitImport(ctx context.Context, cursor ManagedCur
 		return p
 	}
 	defer m.finish(j, &issue)
-	preview, p := m.consume(j, id, false)
+	preview, p := m.consume(j, id)
 	if p.Code != "" {
 		return p
 	}

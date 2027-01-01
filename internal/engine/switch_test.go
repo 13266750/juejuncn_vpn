@@ -2,8 +2,38 @@ package engine
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 )
+
+func TestVerifyListenerRequiresCurrentOwner(t *testing.T) {
+	s := New(nil, Hooks{})
+	p := &fakeProcess{id: identity{pid: 7, created: 9, image: "fixture"}}
+	l := Listener{ClashAPI, 2090}
+	s.current = &run{generation: "current", child: &child{process: p, id: p.id, done: make(chan struct{})}, listeners: []Listener{l}}
+	s.view = Snapshot{Generation: "current", Phase: Ready, Evidence: EntryEvidence{Generation: "current"}}
+	own := socket{7, localIP, l.Port}
+	check := func(want bool, rows ...socket) {
+		t.Helper()
+		s.backend = switchSockets{rows: rows}
+		if s.VerifyListener(t.Context(), "current", l) != want {
+			t.Fatal("listener verification mismatch")
+		}
+	}
+	check(false)
+	check(false, own, own)
+	check(false, socket{8, localIP, l.Port})
+	check(false, socket{7, netip.IPv4Unspecified(), l.Port})
+	check(true, own)
+	if s.VerifyListener(t.Context(), "stale", l) || s.VerifyListener(t.Context(), "current", Listener{HTTP, l.Port}) {
+		t.Fatal("wrong purpose or generation")
+	}
+	p.changed.Store(true)
+	check(false, own)
+	p.changed.Store(false)
+	s.view.Stale = true
+	check(false, own)
+}
 
 type switchSockets struct {
 	backend
@@ -31,6 +61,9 @@ func TestSwitchPortsOnlyReusesCurrentListeners(t *testing.T) {
 	test("current", PortInUse, own, own)
 	test("current", MissingListener)
 	test("current", PortInUse, socket{8, localIP, 2080})
+	s.current.listeners = append(s.current.listeners, Listener{ClashAPI, 2090})
+	test("current", OK, own)
+	test("current", MissingListener, socket{7, localIP, 2090})
 	if s.Finished("current") != s.current.finished.done {
 		t.Fatal("wrong completion")
 	}

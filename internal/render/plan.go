@@ -63,6 +63,7 @@ type Plan struct {
 	summary Summary
 	config  []byte
 	secret  string
+	nodes   []string
 }
 
 func (p Plan) Summary() Summary {
@@ -76,6 +77,10 @@ func (p Plan) Format(f fmt.State, _ rune)   { fmt.Fprint(f, "[managed plan]") }
 // Config and ClashSecret are for the trusted runtime only, never bindings.
 func (p Plan) Config() []byte      { return slices.Clone(p.config) }
 func (p Plan) ClashSecret() string { return p.secret }
+
+// NodeIDs lists only resolved user outbounds in this exact plan. Group
+// members not selected by any route are not potential test destinations.
+func (p Plan) NodeIDs() []string { return slices.Clone(p.nodes) }
 
 func problem(code, field, hint string) *catalog.Issue {
 	return &catalog.Issue{Code: code, Section: "plan", Field: field, Hint: hint}
@@ -267,6 +272,11 @@ func Build(s catalog.Snapshot, o Options) (Plan, *catalog.Issue) {
 		return Plan{}, e
 	}
 	p := Plan{summary: r.summary}
+	for _, id := range r.targets {
+		if _, ok := r.nodes[id]; ok {
+			p.nodes = append(p.nodes, id)
+		}
+	}
 	var err error
 	if p.summary.Kind == catalog.SingBox {
 		if p.summary.Observe {
