@@ -1,13 +1,18 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Activity, Archive, AudioLines, ChartNoAxesCombined, ChevronDown, CircleAlert, Files, FileText, Gauge,
   House, LoaderCircle, Monitor, Moon, PackageOpen, Power, RefreshCw, Route, Rss, Settings as Gear, Sun } from 'lucide-react'
-import { core, phase, ready, recovery, version, type ManagedAPI, type Page, type Go } from './managed'
+import { core, phase, ready, recovery, version, type ManagedAPI, type Page, type Go, type TestTarget } from './managed'
 import { useManaged, type Model } from './useManaged'
 import { Notice } from './common'
 import { Home } from './Home'
 import { CoreManagement } from './CoreManagement'
 import { Catalog } from './Nodes'
 import { Settings } from './Settings'
+import { Routes } from './Routes'
+import { Tests } from './Tests'
+import { Traffic } from './Traffic'
+import { Logs } from './Logs'
+import { Diagnostics, Backup } from './Diagnostics'
 
 const navigation = [
   ['home', '首页', House], ['profiles', '配置', Files], ['groups', '订阅与分组', Rss],
@@ -16,22 +21,24 @@ const navigation = [
   ['cores', '核心管理', PackageOpen], ['backup', '备份与恢复', Archive],
 ] as const
 
-function Workspace({ m, page, go }: { m: Model; page: Page; go: Go }) {
+function Workspace({ m, page, go, target }: { m: Model; page: Page; go: Go; target?: TestTarget }) {
   switch (page) {
     case 'home': return <Home m={m} go={go} />
     case 'cores': return <CoreManagement m={m} />
     case 'profiles': case 'groups': return <Catalog m={m} groups={page === 'groups'} go={go} />
     case 'settings': return <Settings m={m} />
-    default: return <section className="panel empty" role="status">
-      <PackageOpen aria-hidden /><h2>迁移中，暂不可用</h2>
-      <p>{page === 'backup' ? 'M5-B2 将接入可用性检查，托管备份与恢复待 M6。' : '此页将在下一阶段（M5-B2）接入托管服务。'}</p>
-      <button className="link" onClick={() => go('home')}>返回首页</button>
-    </section>
+    case 'routes': return <Routes m={m} go={go} />
+    case 'tests': return <Tests m={m} target={target} />
+    case 'traffic': return <Traffic m={m} />
+    case 'logs': return <Logs m={m} />
+    case 'diagnostics': return <Diagnostics m={m} go={go} />
+    case 'backup': return <Backup m={m} />
   }
 }
 
 export function App({ api }: { api: ManagedAPI }) {
-  const [page, go] = useState<Page>('home')
+  const [{ page, target }, navigate] = useState<{ page: Page; target?: TestTarget }>({ page: 'home' })
+  const go: Go = (page, target) => navigate({ page, target })
   const [theme, setTheme] = useState('system')
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => { title.current?.focus() }, [page])
@@ -78,12 +85,13 @@ export function App({ api }: { api: ManagedAPI }) {
         {v.rolledBack && <div role="status" className="alert">切换失败，已回退到上次成功计划。请核对入口和接入状态。</div>}
         {(m.busy || v.operationId) && <div className="row inset" role="status">
           <LoaderCircle className="spin" aria-hidden />{m.busy ? m.busy + '处理中…' : '托管操作进行中…'}
-          {v.operationId && !v.operation.endsWith('_status') && <button disabled={m.interrupting}
+          {v.operation === 'test' && page !== 'tests' && <button onClick={() => go('tests')}>查看测试任务</button>}
+          {v.operationId && v.operation !== 'test' && !v.operation.endsWith('_status') && <button disabled={m.interrupting}
             onClick={() => m.run('取消等待', (a, r) => a.CancelWait(r, v.operationId), '等待结束，请核对最终状态。', { interrupt: true })}>取消等待</button>}
           {v.operationId && <span className="small">已提交的变更不会撤销。</span>}
         </div>}
         {message?.success && <div className="panel block receipt" role="status">{message.success}</div>}
-        <Workspace key={JSON.stringify([page, v.generation, v.revision])} m={m} page={page} go={go} />
+        <Workspace key={JSON.stringify([page, v.generation, v.revision])} m={m} page={page} go={go} target={target} />
       </>}
     </main>
   </div>

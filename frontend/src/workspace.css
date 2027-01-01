@@ -83,7 +83,7 @@ th { position: sticky; top: 0; background: var(--bg); color: var(--muted); }
 td, th { padding: 10px 8px; border-bottom: 1px solid var(--line); }
 td small { display: block; font-size: 12px; color: var(--muted); }
 .log-list { overflow-y: auto; max-height: 55vh; padding: 0 12px; background: var(--bg); border-radius: 10px; }
-.log-list li, .log-list li:last-child { display: grid; grid-template-columns: minmax(70px, .45fr) 150px 52px 2fr; gap: 8px; padding: 10px 0; font-family: Consolas, "Microsoft YaHei UI", monospace; font-size: 13px; }
+.log-list li, .log-list li:last-child { display: grid; grid-template-columns: minmax(125px, 1fr) minmax(115px, 1fr) minmax(64px, .55fr) 2fr; gap: 8px; padding: 10px 0; font-family: Consolas, "Microsoft YaHei UI", monospace; font-size: 13px; }
 .log-list li:first-child { border: 0; }
 .log-list time, .log-list li > span:first-child { color: var(--muted); }
 .log-list b { color: var(--accent); }
@@ -107,8 +107,7 @@ td small { display: block; font-size: 12px; color: var(--muted); }
   .node-row .marks { order: 3; grid-column: 1/-1; }
   .marks:empty { display: none; }
   .node-row > span:last-child { max-width: 150px; }
-  .log-list li, .log-list li:last-child { grid-template-columns: auto 1fr auto; }
-  .log-list li > span:last-child { grid-column: 1/-1; }
+  .log-list li, .log-list li:last-child { grid-template-columns: minmax(0, 1fr); }
   table, tbody, tr, td { display: block; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   td { display: flex; gap: 10px; flex-wrap: wrap; padding: 5px 0; border: none; }
@@ -171,6 +170,8 @@ fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 10px; }
 .managed-grid .facts-grid, .columns .facts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .private-body { -webkit-text-security: disc; }
 .private-body::placeholder { -webkit-text-security: none; }
+.rule-list { margin-top: 0; }
+.rule-list .fields { align-items: end; }
 dialog { overflow-y: auto; }
 @media (max-width: 820px) {
   .managed-grid, .columns { grid-template-columns: minmax(0, 1fr); }
@@ -182,6 +183,7 @@ dialog { overflow-y: auto; }
   .panel.facts { align-items: flex-start; flex-direction: column; }
 }
 @media (max-width: 730px) {
+  .rule-list .heading { align-items: start; flex-direction: column; }
   .core-version { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .core-version button { justify-self: start; }
   .core-summary .facts-grid > div { display: grid; gap: 2px; }

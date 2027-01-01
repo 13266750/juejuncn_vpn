@@ -1,15 +1,16 @@
-import type * as service from '../bindings/github.com/13266750/juejuncn_vpn/internal/host/managedservice'
 import type { ManagedRequest, ManagedResult, RuntimeView } from '../bindings/github.com/13266750/juejuncn_vpn/internal/host/models'
 export type * from '../bindings/github.com/13266750/juejuncn_vpn/internal/host/models'
 
-// Mirror all ManagedService signatures, including the deferred M5-B2/M6 methods.
-// Test doubles don't need the Wails runtime or its cancellable promise class.
+// Only the desktop entry point loads Wails. Tests inject the same signatures.
+export const loadManaged = () => import('../bindings/github.com/13266750/juejuncn_vpn/internal/host/managedservice')
+type Bindings = Awaited<ReturnType<typeof loadManaged>>
 export type ManagedAPI = {
-  [K in keyof typeof service]: (...args: Parameters<typeof service[K]>) => Promise<Awaited<ReturnType<typeof service[K]>>>
+  [K in keyof Bindings]: (...args: Parameters<Bindings[K]>) => Promise<Awaited<ReturnType<Bindings[K]>>>
 }
 export type Call<T> = (api: ManagedAPI, r: ManagedRequest) => Promise<ManagedResult<T>>
 export type Page = 'home' | 'profiles' | 'groups' | 'routes' | 'tests' | 'traffic' | 'logs' | 'diagnostics' | 'settings' | 'cores' | 'backup'
-export type Go = (page: Page) => void
+export type TestTarget = { generation: string; runningRevision: number; profileId: string; nodeId: string }
+export type Go = (page: Page, target?: TestTarget) => void
 export const kinds = ['sing-box', 'xray'] as const
 export const core = (kind: string) => kind === 'sing-box' ? 'sing-box' : kind === 'xray' ? 'Xray' : '未确认'
 export const version = (v: string) => /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(v) ? v : '版本未知'
@@ -18,7 +19,10 @@ export const localName = (name: string, kind: '节点' | '配置' | '分组' | '
   name?.startsWith(kind + ' ') && /^\d{1,6}$/.test(name.slice(kind.length + 1)) ? name : kind + '（编号未知）'
 export const protocol = (name: string) =>
   ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria2'].includes(name) ? name : '协议未知'
-export const bytes = (value: string) => /^\d{1,24}$/.test(value) ? BigInt(value).toLocaleString('zh-CN') + ' B' : '未知'
+export const supportsTCP = (name: string) => ['vmess', 'vless', 'trojan', 'shadowsocks'].includes(name)
+export const decimal = (value: string, unit: string) =>
+  typeof value === 'string' && /^\d{1,24}$/.test(value) ? BigInt(value).toLocaleString('zh-CN') + unit : '未知'
+export const bytes = (value: string) => decimal(value, ' B')
 export const timestamp = (s: string) => Date.parse(s) > 0 ? new Date(s).toLocaleString('zh-CN', { hour12: false }) : '时间未知'
 export const port = (n: number) => Number.isInteger(n) && n >= 1024 && n <= 65535
 export const ready = (v: RuntimeView) => v.phase === 'ready' && !v.stale && !v.closed && !recovery(v) &&
@@ -31,8 +35,9 @@ const phases: Record<string, string> = {
   stopped: '已停止', preparing: '准备中', checking: '检查中', starting: '启动中', probing: '核验入口',
   ready: '运行中', stopping: '停止中', failed: '运行失败', recovery_required: '待恢复',
 }
+export const phaseName = (value: string) => Object.hasOwn(phases, value) ? phases[value] : '状态未知'
 export const phase = (v: RuntimeView) => v.closed ? '已关闭' : recovery(v) ? '待恢复'
-  : v.phase === 'ready' && !ready(v) ? '入口待核对' : Object.hasOwn(phases, v.phase) ? phases[v.phase] : '状态未知'
+  : v.phase === 'ready' && !ready(v) ? '入口待核对' : phaseName(v.phase)
 
 // Only fixed, local copy can be presented. Do not render exception strings,
 // arbitrary issue codes, host-provided hints or unfiltered detail fields.
@@ -48,6 +53,10 @@ const hints: Record<string, string> = {
   input_limit: '输入超出限制。', catalog_limit: '配置或节点数量超出限制。', udp_unavailable: '缺少所需的 UDP 能力。',
   invalid_listener: '入口端口冲突或超出范围。', engine_conflict: '格式锁、节点或规则需要不同内核。',
   version_unverified: '版本未获验证，请选择已审批版本。', stats_unavailable: '观测不可用，将按基础能力运行。',
+  test_unsupported: '当前节点不支持 TCP 建连，请核对运行计划。', unsafe_address: '目标地址不符合测试条件。',
+  resolve_failed: '域名解析失败。', connect_failed: 'TCP 建连失败。', tls_failed: 'TLS 验证失败。',
+  proxy_failed: '当前入口请求失败。', response_limit: '响应超出限制。', response_failed: '响应读取失败。',
+  unexpected_response: '固定目标返回了非预期响应。',
   external_proxy: '检测到外部代理，请先核对系统设置。', external_change: '检测到外部改动，已停止写入，请手动核对。',
   tun_unavailable: 'TUN 需要正在运行的兼容 sing-box。', tun_unverified: '当前版本未通过 TUN 审批。',
   tun_permission: '启用 TUN 需要管理员权限。', tun_driver_missing: '驱动或受保护的运行资源未就绪。',

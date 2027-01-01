@@ -66,13 +66,15 @@ it('异步导入预览恢复到请求发起时的触发按钮', async () => {
   expect(f.api.CommitImport).not.toHaveBeenCalled()
 })
 
-it.each(['路由', '测试', '连接与流量', '日志', '诊断', '备份与恢复'])('%s 只显示迁移说明', async page => {
+it.each([
+  ['路由', '路由策略'], ['测试', '节点 TCP 建连'], ['连接与流量', '当前会话'],
+  ['日志', '运行事件'], ['诊断', '托管状态检查'], ['备份与恢复', '托管备份'],
+])('%s 有可访问的业务标题，不主动提交操作', async (page, name) => {
   const f = fixture()
   await mount(f, page)
-  expect(screen.getByText('迁移中，暂不可用')).toBeTruthy()
-  for (const [name, fn] of Object.entries(f.api)) {
-    if (!['GetSnapshot', 'Profiles', 'CoreList', 'Nodes'].includes(name)) expect(fn).not.toHaveBeenCalled()
-  }
+  expect(screen.getByRole('heading', { level: 2, name })).toBeTruthy()
+  for (const fn of [f.api.SaveRoutes, f.api.StartTest, f.api.ClearLogs, f.api.ExportDiagnostics, f.api.CreateBackup,
+    f.api.RestoreChooseFile, f.api.ApplyRestore]) expect(fn).not.toHaveBeenCalled()
 })
 
 it('430px 单栏规则覆盖核心、接入、表单及确认框，保留窄屏导航横向滚动', () => {
@@ -81,4 +83,6 @@ it('430px 单栏规则覆盖核心、接入、表单及确认框，保留窄屏�
   expect(css).toMatch(/max-width: 480px[^@]+dialog .facts-grid, .pick-list .+minmax\(0, 1fr\)/)
   expect(css).toMatch(/max-width: 480px[^@]+flex-basis: 100%/)
   expect(css).toMatch(/max-width: 940px[^@]+nav .+overflow-x: auto/)
+  expect(css).toMatch(/max-width: 730px[^@]+log-list li:last-child .+grid-template-columns: minmax\(0, 1fr\)/)
+  expect(css).toMatch(/max-width: 820px[^@]+archive-grid .+grid-template-columns: minmax\(0, 1fr\)/)
 })

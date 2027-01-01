@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { App } from './App'
 import type { GroupView, ImportPreview, ManagedAPI, ManagedCoreSnapshot, ManagedIssue, ManagedProxyView, ManagedRequest,
-  ManagedResult, ManagedSettings, NodeView, ProfileView, ReleaseView, RuntimeView, SourceView, TransferView, TunView } from './managed'
+  ManagedResult, ManagedSettings, NodeView, ProfileView, ReleaseView, RuntimeView, SourceView, TransferView, TunView,
+  ConnectionPage, ManagedLogEvent, RouteView, TestJobView, TestPlanView, TrafficView } from './managed'
 
 export const issue = (code = ''): ManagedIssue => ({ code, detail: '', status: 0, retryable: false, hint: '' })
 const ok = issue()
@@ -52,7 +53,20 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
   const tun: TunView = { enabled: false, available: false, pending: false, approved: false, elevated: false, resourcesReady: false,
     kind: view.kind, version: view.version, warning: issue('tun_unverified') }
   const login = { present: false, enabled: false }
+  const routes: RouteView = { profileId: profile.id, revision: 3, compatible: 3, final: group.id, warning: ok,
+    rules: [{ index: 1, match: 'domain', target: 'reject' }, { index: 2, match: 'cidr', target: 'direct' }] }
+  let plannedRoutes = routes
+  const test: TestPlanView = { id: 'test-plan', kind: '', runningRevision: view.runningRevision, expiresAt: expires(),
+    nodeIds: null, privacy: 'private-marker' }
+  const job: TestJobView = { id: 'test-job', runningRevision: view.runningRevision, kind: '', state: 'running', results: null }
+  const status = { source: view.kind, at: '2026-06-09T10:00:00Z', revision: view.runningRevision,
+    stale: false, available: true, code: '', reason: '' }
+  const traffic: TrafficView = { status, uploadTotal: '9007199254740993', downloadTotal: '456', uploadBps: '0', downloadBps: '' }
+  const connections: ConnectionPage = { status: { ...status }, offset: 0, total: 1, truncated: false,
+    items: [{ protocol: 'tcp', outbound: '节点 1', upload: '13', download: '0', durationMs: '700' }] }
+  const logs: ManagedLogEvent[] = [{ at: status.at, kind: 'sing-box', phase: 'checking', code: '', lines: '12' }]
   const done = async (r: ManagedRequest) => reply(r, true)
+  const unavailable = async (r: ManagedRequest) => reply(r, false, 'unavailable')
   const unused = async () => { throw new Error('Unexpected binding') }
   const api: ManagedAPI = {
     GetSnapshot: async () => reply({ generation: view.generation, requestId: 0 }, view),
@@ -89,13 +103,37 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
       login.present = login.enabled = enable
       return reply(r, login)
     },
-    Routes: unused, PreviewRoutes: unused, SaveRoutes: unused, PreviewTest: unused, StartTest: unused, Job: unused,
-    CancelJob: unused, SetSamplingVisible: unused, Traffic: unused, Connections: unused, GetLogs: unused, ClearLogs: unused,
-    Diagnostics: unused, ExportDiagnostics: unused, ApplyRestore: unused, RestoreChooseFile: unused, RestoreStatus: unused,
-    RestoreProgress: unused, RestoreCancel: unused, BackupPreview: unused, CreateBackup: unused,
+    Routes: async r => reply(r, routes),
+    PreviewRoutes: async (r, profileId, rules, final) => {
+      plannedRoutes = { ...routes, profileId, final, revision: view.revision + 1,
+        rules: rules?.map(({ match, target }, i) => ({ index: i + 1, match, target })) ?? [] }
+      return reply(r, { id: 'route-plan', expiresAt: expires(), previousCount: routes.rules?.length ?? 0, routes: plannedRoutes })
+    },
+    SaveRoutes: async r => { Object.assign(routes, plannedRoutes); view.revision++; return done(r) },
+    PreviewTest: async (r, kind, nodeIds) => reply(r, Object.assign(test, { kind, nodeIds, expiresAt: expires() })),
+    StartTest: async r => {
+      job.kind = test.kind
+      job.state = 'running'
+      job.results = (job.kind === 'tcp_connect' ? test.nodeIds ?? [] : ['']).map(nodeId =>
+        ({ nodeId, scope: 'private-marker', stage: 'queued', code: '', latencyMs: null, viaProxy: false }))
+      Object.assign(view, { operation: 'test', operationId: job.id })
+      return reply(r, job)
+    },
+    Job: async r => reply(r, job),
+    CancelJob: async r => {
+      job.state = 'canceled'
+      Object.assign(view, { operation: '', operationId: '' })
+      return reply(r, job)
+    },
+    SetSamplingVisible: done, Traffic: async r => reply(r, traffic), Connections: async r => reply(r, connections),
+    GetLogs: async r => reply(r, logs), ClearLogs: unused,
+    Diagnostics: async r => reply(r, { runtime: view, catalogOpen: true, registryOpen: false, logsAvailable: true }),
+    ExportDiagnostics: unavailable, ApplyRestore: unused, RestoreChooseFile: unused, RestoreStatus: unavailable,
+    RestoreProgress: unused, RestoreCancel: unused, BackupPreview: unavailable, CreateBackup: unused,
   }
   for (const k of Object.keys(api) as (keyof ManagedAPI)[]) vi.spyOn(api, k)
-  return { api: vi.mocked(api), view, profile, nodes, group, sources, local, xray, transfer, imported, settings, proxy, tun, login }
+  return { api: vi.mocked(api), view, profile, nodes, group, sources, local, xray, transfer, imported, settings, proxy, tun, login,
+    routes, test, job, traffic, connections, logs }
 }
 export function setup() {
   beforeEach(() => { vi.useFakeTimers() })

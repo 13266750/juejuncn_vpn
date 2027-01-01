@@ -20,8 +20,9 @@ export function useManaged(api: ManagedAPI, page: Page) {
   const [interrupting, interrupt] = useState(false)
   const [round, setRound] = useState(0)
   const [checking, setChecking] = useState(false)
+  const [test, trackTest] = useState<{ generation: string; runningRevision: number; id: string }>()
   const readback = useRef(false)
-  const lock = useRef({ writing: false, interrupt: false, reads: Promise.resolve() }).current
+  const lock = useRef({ writing: false, interrupt: false, reads: Promise.resolve(), sampling: Promise.resolve() }).current
   const refresh = useRef<() => void>(() => {})
   const recheck = useCallback(() => refresh.current(), [])
 
@@ -43,6 +44,9 @@ export function useManaged(api: ManagedAPI, page: Page) {
           !Number.isSafeInteger(v.revision) || v.revision < 0) fail('invalid_response')
         else {
           setSnapshot(v)
+          if (v.operation === 'test' && v.operationId) {
+            trackTest({ generation: v.generation, runningRevision: v.runningRevision, id: v.operationId })
+          }
           fail('')
           if (readback.current) {
             readback.current = false
@@ -161,19 +165,59 @@ export function useManaged(api: ManagedAPI, page: Page) {
       reloadPage()
     }
   }
-  const model = { view, scope, round, run, blocked, disabled, busy, interrupting, release, notify, refreshPage }
+  const testId = test?.generation === view.generation && test.runningRevision === view.runningRevision ? test.id : ''
+  const model = { view, scope, round, run, blocked, disabled, busy, interrupting, release, notify, refreshPage, testId, trackTest }
   return { model, message, failure, recheck }
 }
 export type Model = NonNullable<ReturnType<typeof useManaged>['model']>
 
-type ReadOptions<T> = { platform?: boolean; every?: (data: T | null) => number; key?: string; enabled?: boolean }
+// Visibility is a lease on the host sampler, independent of the write slot.
+// Serialize across remounts so an old hide cannot stop the next visible page.
+export function useSampling({ scope, view }: Model, enabled: boolean) {
+  const [state, publish] = useState<Reply<boolean>>()
+  const [attempt, retry] = useState(0)
+  useLayoutEffect(() => {
+    publish(undefined)
+    if (!enabled) return
+    let live = true
+    let started = false
+    async function change(on: boolean) {
+      const r = request(view)
+      try {
+        const out = await scope.api.SetSamplingVisible(r, on)
+        if (out.generation !== r.generation || out.requestId !== r.requestId) return 'invalid_response'
+        return out.issue.code || (out.data === true ? '' : 'invalid_response')
+      } catch { return 'transport' }
+    }
+    scope.lock.sampling = scope.lock.sampling.then(async () => {
+      if (!live || !scope.active || document.hidden) return
+      started = true
+      const error = await change(true)
+      if (!live || !scope.active || document.hidden) return
+      if (requiresReadback(error) || error === 'invalid_response') scope.recheck()
+      publish({ data: !error, error })
+    })
+    return () => {
+      live = false
+      scope.lock.sampling = scope.lock.sampling.then(async () => {
+        if (!started) return
+        const error = await change(false)
+        if (error && scope.active && !document.hidden) publish({ data: false, error })
+      })
+    }
+  }, [scope, enabled, view.runningRevision, attempt])
+  return { sampling: enabled && state?.data === true, error: state?.error, loading: enabled && !state, retry: () => retry(n => n + 1) }
+}
+
+type ReadOptions<T> = { platform?: boolean; every?: (data: T | null) => number; key?: string; enabled?: boolean; paused?: boolean }
 export function useQuery<T>(model: Model, call: Call<T>, options: ReadOptions<T> = {}) {
   const { scope, round, view } = model
-  const { key = '', platform, enabled = true } = options
+  const { key = '', platform, enabled = true, paused } = options
   const [result, publish] = useState<Reply<T>>()
   const latest = useRef({ call, every: options.every })
   useLayoutEffect(() => { latest.current = { call, every: options.every } })
   useLayoutEffect(() => {
+    if (paused) return
     publish(undefined)
     if (!enabled) return
     let live = true
@@ -218,20 +262,27 @@ export function useQuery<T>(model: Model, call: Call<T>, options: ReadOptions<T>
       window.clearTimeout(timer)
       cancelRead(pending)
     }
-  }, [scope, round, key, platform, enabled])
+  }, [scope, round, key, platform, enabled, paused])
   return { loading: !result, error: result?.error, data: result?.error ? null : result?.data, partial: result?.data }
 }
 
 export function usePreview<T extends { id: string; expiresAt: string }>(m: Model) {
   const [plan, set] = useState<T>()
   const token = useRef('')
+  const mounted = useRef(false)
   const opener = useRef<Element | null>(null)
   function clear() {
     if (token.current) m.release(token.current)
     token.current = ''
     set(undefined)
   }
-  useLayoutEffect(() => () => { if (token.current) m.release(token.current) }, [m.scope])
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (token.current) m.release(token.current)
+    }
+  }, [m.scope])
   useEffect(() => {
     if (!plan) return
     const timeout = window.setTimeout(() => {
@@ -246,6 +297,10 @@ export function usePreview<T extends { id: string; expiresAt: string }>(m: Model
     clear()
     const out = await m.run('预览', call, '', { inspect: true })
     if (!out || !m.scope.active) return
+    if (!mounted.current) {
+      if (!out.error && out.data?.id) m.release(out.data.id)
+      return
+    }
     if (out.error) return out.data
     if (!out.data?.id || !(Date.parse(out.data.expiresAt) > Date.now())) {
       if (out.data?.id) m.release(out.data.id)
