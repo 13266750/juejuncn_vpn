@@ -241,13 +241,30 @@ func singNode(o fields, n *catalog.Node) {
 	}
 }
 
+// rayCredentials accepts either flat settings or one legacy endpoint. Finish
+// each wrapper before descending so fields from both layouts cannot be mixed.
+func rayCredentials(settings fields, n *catalog.Node, wrapper string) fields {
+	nested := settings.has(wrapper)
+	endpoint := settings
+	if nested {
+		endpoint = settings.one(wrapper)
+		settings.finish()
+	}
+	n.Server = endpoint.need("address")
+	n.Port = endpoint.num("port", false)
+	if nested && wrapper == "vnext" {
+		user := endpoint.one("users")
+		endpoint.finish()
+		return user
+	}
+	return endpoint
+}
+
 func rayNode(o fields, n *catalog.Node) {
 	settings := o.child("settings")
-	var server fields
 	switch n.Protocol {
 	case "vmess", "vless":
-		server = settings.one("vnext")
-		user := server.one("users")
+		user := rayCredentials(settings, n, "vnext")
 		n.Auth = user.need("id")
 		if n.Protocol == "vmess" {
 			if user.has("alterId") && user.num("alterId", false) != 0 {
@@ -262,19 +279,16 @@ func rayNode(o fields, n *catalog.Node) {
 		}
 		user.finish()
 	case "trojan", "shadowsocks":
-		server = settings.one("servers")
+		server := rayCredentials(settings, n, "servers")
 		n.Auth = server.need("password")
 		if n.Protocol == "shadowsocks" {
 			n.Method = server.need("method")
 		}
+		server.finish()
 	default:
 		o.fail(unsupported("protocol"))
 		return
 	}
-	n.Server = server.need("address")
-	n.Port = server.num("port", false)
-	server.finish()
-	settings.finish()
 	if !o.has("streamSettings") {
 		return
 	}

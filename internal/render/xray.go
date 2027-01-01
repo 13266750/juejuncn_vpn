@@ -1,8 +1,9 @@
 package render
 
 import (
-	"github.com/13266750/juejuncn_vpn/internal/catalog"
 	"strconv"
+
+	"github.com/13266750/juejuncn_vpn/internal/catalog"
 )
 
 type rayConfig struct {
@@ -36,26 +37,18 @@ type rayOutbound struct {
 	Settings raySettings `json:"settings"`
 	Stream   *stream     `json:"streamSettings,omitempty"`
 }
+
+// Xray 26.12.31 rejects the legacy vnext and servers wrappers, even if empty.
+// Direct and reject use the zero value, encoded as an empty settings object.
 type raySettings struct {
-	VNext   []vnext  `json:"vnext,omitempty"`
-	Servers []server `json:"servers,omitempty"`
-}
-type vnext struct {
-	Address string `json:"address"`
-	Port    int    `json:"port"`
-	Users   []user `json:"users"`
-}
-type user struct {
-	ID         string `json:"id"`
+	Address    string `json:"address,omitempty"`
+	Port       int    `json:"port,omitempty"`
+	ID         string `json:"id,omitempty"`
 	Encryption string `json:"encryption,omitempty"`
 	Security   string `json:"security,omitempty"`
 	Flow       string `json:"flow,omitempty"`
-}
-type server struct {
-	Address  string `json:"address"`
-	Port     int    `json:"port"`
-	Password string `json:"password"`
-	Method   string `json:"method,omitempty"`
+	Password   string `json:"password,omitempty"`
+	Method     string `json:"method,omitempty"`
 }
 type stream struct {
 	Network  string      `json:"network"`
@@ -104,17 +97,16 @@ type statsAPI struct {
 
 func rayNode(n catalog.Node) rayOutbound {
 	s := &stream{Network: n.Transport, Security: "none"}
-	o := rayOutbound{Protocol: n.Protocol, Tag: tag(n.ID), Stream: s}
-	if n.Protocol == "vmess" || n.Protocol == "vless" {
-		u := user{ID: n.Auth, Flow: n.Flow}
-		if n.Protocol == "vmess" {
-			u.Security = "auto"
-		} else {
-			u.Encryption = "none"
-		}
-		o.Settings.VNext = []vnext{{n.Server, n.Port, []user{u}}}
-	} else {
-		o.Settings.Servers = []server{{n.Server, n.Port, n.Auth, n.Method}}
+	settings := raySettings{Address: n.Server, Port: n.Port}
+	switch n.Protocol {
+	case "vmess":
+		settings.ID, settings.Security = n.Auth, "auto"
+	case "vless":
+		settings.ID, settings.Encryption, settings.Flow = n.Auth, "none", n.Flow
+	case "trojan":
+		settings.Password = n.Auth
+	case "shadowsocks":
+		settings.Password, settings.Method = n.Auth, n.Method
 	}
 	if n.Transport == "ws" {
 		s.WS = &wsSettings{n.Path, n.Host}
@@ -126,7 +118,7 @@ func rayNode(n catalog.Node) rayOutbound {
 		s.Security = "tls"
 		s.TLS = &rayTLS{n.SNI, alpn(n)}
 	}
-	return o
+	return rayOutbound{Protocol: n.Protocol, Tag: tag(n.ID), Settings: settings, Stream: s}
 }
 
 func (r resolved) ray() rayConfig {

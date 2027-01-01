@@ -213,6 +213,39 @@ func TestNativeSubset(t *testing.T) {
 	}
 }
 
+func TestXraySettingsLayouts(t *testing.T) {
+	const endpoint = `"address":"edge.example","port":443`
+	const account = `"id":"` + uuid + `","encryption":"none"`
+	const flat = endpoint + "," + account
+	const legacy = `"vnext":[{` + endpoint + `,"users":[{` + account + `}]}]`
+	const password = `"password":"` + synthetic + `"`
+	const servers = `"servers":[{` + endpoint + "," + password + `}]`
+	read := func(protocol, settings string) Result {
+		return preview(catalog.Xray, `{"outbounds":[{"tag":"node","protocol":"`+protocol+`","settings":{`+settings+`},"streamSettings":{"security":"tls"}}]}`)
+	}
+	for _, tc := range []struct{ protocol, flat, wrapped string }{
+		{"vless", flat, legacy},
+		{"trojan", endpoint + "," + password, servers},
+	} {
+		a := require(t, read(tc.protocol, tc.flat))
+		b := require(t, read(tc.protocol, tc.wrapped))
+		if a.Profiles[0].Nodes[0].Connection != b.Profiles[0].Nodes[0].Connection {
+			t.Fatal("legacy endpoint changed")
+		}
+		denied(t, read(tc.protocol, tc.flat+","+tc.wrapped))
+		denied(t, read(tc.protocol, tc.flat+`,"proxySettings":{}`))
+		denied(t, read(tc.protocol, tc.flat+`,"unknown":true`))
+	}
+	for _, bad := range []string{
+		flat + "," + password, flat + `,"users":[]`, flat + `,"servers":[]`,
+		endpoint + `,"users":[{` + account + `}]`, account,
+		`"vnext":[{` + flat + `,"users":[{` + account + `}]}]`,
+	} {
+		denied(t, read("vless", bad))
+	}
+	denied(t, read("trojan", endpoint+","+password+`,"method":"aes-256-gcm"`))
+}
+
 func TestDocumentLimits(t *testing.T) {
 	for i, input := range []string{
 		"proxies: &items []\nother: *items", "proxies: !!seq []", "proxies: [{<<: {name: foo}}]",

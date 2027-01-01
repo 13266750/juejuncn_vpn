@@ -4,9 +4,7 @@ package render
 
 import (
 	"context"
-	"crypto/ecdh"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -41,7 +39,7 @@ func TestM2RealPreflight(t *testing.T) {
 				t.Fatal("stage=program_file")
 			}
 			system, err := windows.GetSystemWindowsDirectory()
-			if err != nil || system == "" {
+			if err != nil || !filepath.IsAbs(system) || filepath.Clean(system) != system {
 				t.Fatal("stage=system_directory")
 			}
 			for _, tc := range m2Scenarios(t, suite.kind) {
@@ -51,43 +49,6 @@ func TestM2RealPreflight(t *testing.T) {
 			}
 		})
 	}
-}
-
-type m2Scenario struct {
-	name, format, input string
-	nodes, rules        int
-}
-
-func m2Scenarios(t *testing.T, kind string) []m2Scenario {
-	t.Helper()
-	vmess := `{"v":"2","add":"vm.example","port":"443","aid":"0","id":"` + uuid + `","net":"ws","path":"/test","host":"ws.example","tls":"tls","sni":"vm.example","scy":"auto"}`
-	const mixed = `proxies:
-  - {name: A, type: trojan, server: a.example, port: 443, password: synthetic-a}
-  - {name: B, type: ss, server: b.example, port: 8443, cipher: aes-256-gcm, password: synthetic-b}
-proxy-groups:
-  - {name: choice, type: select, proxies: [A, B]}
-rules:
-  - DOMAIN,second.example,B
-  - DOMAIN-SUFFIX,direct.example,DIRECT
-  - IP-CIDR,10.0.0.0/8,REJECT
-  - MATCH,choice`
-	cases := []m2Scenario{
-		{"vmess-ws-tls", catalog.Links, "vmess://" + base64.StdEncoding.EncodeToString([]byte(vmess)), 1, 0},
-		{"vless-tcp-tls", catalog.Links, "vless://" + uuid + "@vl.example:443?encryption=none&type=tcp&security=tls&sni=vl.example", 1, 0},
-		{"trojan-tcp-tls", catalog.Links, "trojan://synthetic-trojan@tr.example:443?type=tcp&security=tls&sni=tr.example", 1, 0},
-		{"shadowsocks-aes-256-gcm", catalog.Links, "ss://" + base64.RawURLEncoding.EncodeToString([]byte("aes-256-gcm:synthetic-ss")) + "@ss.example:8443", 1, 0},
-		{"mixed-routing", catalog.Clash, mixed, 2, 3},
-	}
-	if kind == catalog.SingBox {
-		return append(cases, m2Scenario{"hysteria2", catalog.Links, "hy2://synthetic-hy@hy.example:443?sni=hy.example", 1, 0})
-	}
-	// Only a fresh public value goes into the synthetic share link.
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal("stage=synthetic_public_key")
-	}
-	public := base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())
-	return append(cases, m2Scenario{"vless-reality-vision", catalog.Links, "vless://" + uuid + "@reality.example:443?encryption=none&type=tcp&security=reality&flow=xtls-rprx-vision&sni=site.example&fp=chrome&sid=1234abcd&pbk=" + public, 1, 0})
 }
 
 func m2Check(t *testing.T, kind, exe, system string, tc m2Scenario) {
@@ -130,10 +91,17 @@ func m2Check(t *testing.T, kind, exe, system string, tc m2Scenario) {
 		}
 	}
 	stage = "private_runtime"
-	dir := filepath.Join(t.TempDir(), "runtime")
+	// testing.T.TempDir reports raw OS paths on setup and cleanup errors.
+	// Create a private leaf directly and report only the failing stage.
+	dir := filepath.Join(os.TempDir(), "m2-"+rand.Text())
 	if local.EnsurePrivateDir(dir) != nil {
 		t.Fatal("stage=runtime_acl")
 	}
+	defer func() {
+		if os.Remove(dir) != nil {
+			t.Error("stage=runtime_cleanup")
+		}
+	}()
 	cfg := filepath.Join(dir, "config.json")
 	f, err := os.OpenFile(cfg, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -160,24 +128,29 @@ func m2Check(t *testing.T, kind, exe, system string, tc m2Scenario) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = dir
-	cmd.Env = []string{"SystemRoot=" + system}
-	// Unset standard streams go to the null device. Never include command,
-	// process output, raw OS errors or the generated config in a failure.
+	cmd.Env = []string{"SystemRoot=" + system, "WINDIR=" + system}
+	// os/exec drains distinct writers concurrently and joins them in Wait.
+	// Bound the wait even if an inherited pipe remains open after exit.
+	var stdout, stderr m2Output
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = time.Second
 	stage = "start"
 	if cmd.Start() != nil {
 		t.Fatal("stage=check_start")
 	}
 	stage = "check"
 	err = cmd.Wait()
+	stdout.finishLine()
+	stderr.finishLine()
 	if cmd.ProcessState != nil {
 		exit = cmd.ProcessState.ExitCode()
 	}
 	if ctx.Err() != nil {
 		stage = "timeout"
-		t.Fatal("stage=check_timeout")
+		t.Fatalf("stage=check_timeout %s", m2Diagnostic(&stdout, &stderr))
 	}
 	if err != nil || exit != 0 {
-		t.Fatal("stage=check_failed")
+		t.Fatalf("stage=check_failed %s", m2Diagnostic(&stdout, &stderr))
 	}
 	stage = "passed"
 }
