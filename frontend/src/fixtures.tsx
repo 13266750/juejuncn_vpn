@@ -5,6 +5,8 @@ import type {
   Business, BusinessSnapshot, Change, Group, Issue, Job, Logs, Node, Profile, ProxyState, Result, Sample, Snapshot, TunStatus,
 } from './business'
 import type { Desktop } from './useDesktop'
+import type { CoreAPI } from './useCores'
+import type { CoreSnapshot, CoreTransfer } from './business'
 
 export const ok = problem('')
 export function problem(code: string, hint = '', retryable = false): Issue {
@@ -79,11 +81,20 @@ export function fixture(fields: Partial<BusinessSnapshot> = {}) {
     canStop: true, canRefresh: true, canCancel: false, canOperate: true,
   }
   const business = snapshot(fields)
+  const cores: CoreSnapshot = { supported: true, activeVersion: '', activeValid: false, installed: [], issue: ok }
+  const transfer: CoreTransfer = { active: false, phase: 'idle', tag: '', version: '', doneBytes: 0, totalBytes: 0, issue: ok }
   const logs: Logs = { visible: true, lines: [], dropped: 0, evicted: 0, more: false }
   const command = () => vi.fn(async () => ok)
   const api = {
     GetSnapshot: vi.fn(async () => ({ ...desktop })), Start: command(), Stop: command(), Exit: command(),
     Refresh: command(), CancelWait: command(), ChooseCandidate: command(), Rediscover: command(), SetInstallation: command(),
+    CoreList: vi.fn<CoreAPI['CoreList']>(async (g, q) => reply(g, q, structuredClone(cores), cores.issue)),
+    CoreAvailable: vi.fn<CoreAPI['CoreAvailable']>(async (g, q) => reply(g, q, [])),
+    CoreProgress: vi.fn<CoreAPI['CoreProgress']>(async (g, q) => reply(g, q, { ...transfer })),
+    CoreDownload: vi.fn<CoreAPI['CoreDownload']>(async (g, q, tag) =>
+      reply(g, q, { ...transfer, active: true, phase: 'preparing', tag })),
+    CoreCancel: vi.fn<CoreAPI['CoreCancel']>(async (g, q) => reply(g, q, { ...transfer })),
+    CoreSetActive: vi.fn<CoreAPI['CoreSetActive']>(),
     GetBusinessSnapshot: vi.fn<Business['GetBusinessSnapshot']>(async (g, q) => reply(g, q, structuredClone(business))),
     SetSamplingVisible: vi.fn<Business['SetSamplingVisible']>(async (g, q, visible) => {
       business.sampling = visible
@@ -124,8 +135,8 @@ export function fixture(fields: Partial<BusinessSnapshot> = {}) {
     RestoreStatus: vi.fn<Business['RestoreStatus']>(),
     RestoreCancel: vi.fn<Business['RestoreCancel']>(),
     ApplyRestore: vi.fn<Business['ApplyRestore']>(),
-  } satisfies Desktop & Business
-  return { api, desktop, business, logs }
+  } satisfies Desktop & Business & CoreAPI
+  return { api, desktop, business, logs, cores, transfer }
 }
 
 export function setup() {

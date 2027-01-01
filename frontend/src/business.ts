@@ -2,7 +2,7 @@ import type * as service from '../bindings/github.com/13266750/juejuncn_vpn/inte
 import type { Issue, Result } from '../bindings/github.com/13266750/juejuncn_vpn/internal/host/models'
 export type * from '../bindings/github.com/13266750/juejuncn_vpn/internal/host/models'
 
-export type Page = 'home' | 'profiles' | 'groups' | 'routes' | 'tests' | 'traffic' | 'logs' | 'diagnostics' | 'settings' | 'backup'
+export type Page = 'home' | 'profiles' | 'groups' | 'routes' | 'tests' | 'traffic' | 'logs' | 'diagnostics' | 'settings' | 'cores' | 'backup'
 type Methods = 'GetBusinessSnapshot' | 'SetSamplingVisible' | 'SetLogsVisible' | 'ClearLogs' | 'GetLogs'
   | 'Connect' | 'Disconnect' | 'AddGroup' | 'UpdateGroup' | 'UpdateGroups' | 'DeleteGroup' | 'ImportProfiles'
   | 'Traffic' | 'StartTest' | 'Job' | 'CancelJob' | 'WaitJob'
@@ -31,11 +31,9 @@ function nextId() {
 
 // One instance per opaque generation. Old calls, including failed transports,
 // cannot publish after disposal. Writes have separate keys for their receipts.
-export function createSession(api: Business, generation: string, refresh: () => void) {
+export function createRequests(generation: string, refresh: () => void) {
   const latest = new Map<string, number>()
-  const tails: Record<Stream, Promise<unknown>> = { logs: Promise.resolve(), sampling: Promise.resolve() }
   let active = true
-  let writeBlocked = false
 
   async function request<T>(key: string, send: Request<T>): Promise<Result<T> | undefined> {
     const requestId = nextId()
@@ -52,6 +50,22 @@ export function createSession(api: Business, generation: string, refresh: () => 
     if (reply.generation === generation && reply.issue.code !== 'superseded') return reply
   }
 
+  return {
+    request, active: () => active,
+    invalidate(key: string) { latest.delete(key) },
+    mount() {
+      active = true
+      return () => { active = false; latest.clear() }
+    },
+  }
+}
+
+export function createSession(api: Business, generation: string, refresh: () => void) {
+  const requests = createRequests(generation, refresh)
+  const { request } = requests
+  const tails: Record<Stream, Promise<unknown>> = { logs: Promise.resolve(), sampling: Promise.resolve() }
+  let writeBlocked = false
+
   // Reads wait their turn. User intents never queue behind a read or another
   // exclusive intent. Independent group updates keep their original concurrency.
   const listeners = new Set<() => void>()
@@ -65,7 +79,7 @@ export function createSession(api: Business, generation: string, refresh: () => 
   function read<T>(key: string, send: Request<T>, live: () => boolean) {
     const next = reads.then(async () => {
       while (writes.size) await Promise.allSettled(writes)
-      if (!active || !live() || document.hidden) return
+      if (!requests.active() || !live() || document.hidden) return
       publish({ reading: true })
       try { return await request(key, send) }
       finally { publish({ reading: false }) }
@@ -75,7 +89,7 @@ export function createSession(api: Business, generation: string, refresh: () => 
   }
   async function mutate<T>(key: string, send: Request<T>, exclusive = true) {
     if (writeBlocked && key !== 'restore' && key !== 'confirm-exit') return
-    if (!active || document.hidden || gate.reading || gate.exclusive || exclusive && gate.writers) return
+    if (!requests.active() || document.hidden || gate.reading || gate.exclusive || exclusive && gate.writers) return
     publish({ writers: gate.writers + 1, exclusive: exclusive ? key : '', epoch: gate.epoch + 1 })
     const call = request('write:' + key, send)
     writes.add(call)
@@ -86,7 +100,7 @@ export function createSession(api: Business, generation: string, refresh: () => 
       const entry = connection || key === 'tun' || key === 'restore'
       publish({ writers: gate.writers - 1, exclusive: '', entry: gate.entry + Number(entry),
         connection: gate.connection + Number(connection) })
-      if (active && (entry || key === 'takeover' || key === 'preview')) refresh()
+      if (requests.active() && (entry || key === 'takeover' || key === 'preview')) refresh()
     }
   }
 
@@ -101,17 +115,12 @@ export function createSession(api: Business, generation: string, refresh: () => 
   }
 
   return {
-    generation, api, request, control, read, mutate, refresh,
+    generation, api, ...requests, control, read, mutate, refresh,
     blockWrites(value: boolean) { writeBlocked = value },
     gate: () => gate,
     subscribe(notify: () => void) {
       listeners.add(notify)
       return () => { listeners.delete(notify) }
-    },
-    invalidate(key: string) { latest.delete(key) },
-    mount() {
-      active = true
-      return () => { active = false; latest.clear() }
     },
   }
 }

@@ -75,8 +75,8 @@ export function Workspace(props: Navigation & {
     <Backup model={model} open={page === 'backup'} go={go} remember={props.remember}
       access={access} controls={props.controls} />
     {online && view ? <Pages {...props} model={{ ...model, view }} access={access} /> : <>
-      {online && !issue?.code && <section className="panel block" role="status">正在准备业务快照…</section>}
-      {page === 'backup' ? null : page === 'settings' ? <Settings model={model} preferences={preferences} access={access} backup={() => go('backup')} />
+      {online && page !== 'cores' && !issue?.code && <section className="panel block" role="status">正在准备业务快照…</section>}
+      {page === 'backup' || page === 'cores' ? null : page === 'settings' ? <Settings model={model} preferences={preferences} access={access} backup={() => go('backup')} />
         : page === 'home' || page === 'diagnostics' ? overview(undefined, false, access)
         : <section className="panel block">
           <h2>{page === 'routes' ? '路由方案' : '等待核心就绪'}</h2>

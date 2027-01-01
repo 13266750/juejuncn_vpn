@@ -83,7 +83,7 @@ describe('键盘、名称与状态播报', () => {
     }
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
     const links = nav.getAllByRole('button')
-    expect(links).toHaveLength(10)
+    expect(links).toHaveLength(11)
     for (const link of links) {
       const name = link.textContent!
       await click(name)

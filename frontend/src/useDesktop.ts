@@ -19,6 +19,7 @@ export function useDesktop(api: Desktop) {
   const current = useRef<Snapshot | undefined>(undefined)
   const writing = useRef(false)
   const reading = useRef(false)
+  const recheck = useRef(false)
   const revision = useRef(0)
   const wake = useRef(false)
   const readNow = useRef<() => void>(() => {})
@@ -84,7 +85,10 @@ export function useDesktop(api: Desktop) {
         if (!disposed && start === revision.current) setOffline(true)
       } finally {
         reading.current = false
-        schedule()
+        if (recheck.current && !disposed) {
+          recheck.current = false
+          void read()
+        } else schedule()
       }
     }
     function visibility() {
@@ -107,6 +111,10 @@ export function useDesktop(api: Desktop) {
     }
   }, [api, submit])
 
-  const retry = useCallback(() => { readNow.current() }, [])
+  const retry = useCallback(() => {
+    // An in-flight desktop read may predate a committed core selection.
+    if (reading.current) { revision.current++; recheck.current = true }
+    else readNow.current()
+  }, [])
   return { view, error, offline, action, checking, submit, retry }
 }

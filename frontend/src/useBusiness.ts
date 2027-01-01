@@ -9,6 +9,7 @@ const watchWindow = (notify: () => void) => {
   return () => document.removeEventListener('visibilitychange', notify)
 }
 const isVisible = () => !document.hidden
+export const useVisible = () => useSyncExternalStore(watchWindow, isVisible)
 
 // Schedule from completion, never enqueue ticks. A hide/show cycle invalidates
 // the old read and waits for it to settle before polling this generation again.
@@ -74,7 +75,7 @@ export function useBusiness(api: Business, desktop: Snapshot, page: Page, blocke
   useLayoutEffect(session.mount, [session])
   useLayoutEffect(() => { session.blockWrites(writeBlocked) }, [session, writeBlocked])
   const gate = useSyncExternalStore(session.subscribe, session.gate)
-  const visible = useSyncExternalStore(watchWindow, isVisible)
+  const visible = useVisible()
   const [view, setView] = useState<BusinessSnapshot>()
   const online = (desktop.phase === 'ready' || desktop.phase === 'degraded') &&
     (desktop.canOperate || !!view) && !['stop', 'exit'].includes(desktop.pending)

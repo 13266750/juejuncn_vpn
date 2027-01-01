@@ -3,10 +3,12 @@ import {
   Activity, ArrowRight, AudioLines, Check, ChevronDown, CircleAlert, CircleDashed,
   Cpu, FolderOpen, House, ListChecks, LoaderCircle, Monitor, Moon, Play,
   Power, RefreshCw, Server, Square, Sun, Waypoints, X, Archive, ChartNoAxesCombined,
-  Files, FileText, Gauge, Route, Rss, Settings,
+  Files, FileText, Gauge, Route, Rss, Settings, PackageOpen, Download,
 } from 'lucide-react'
 import type { Business, Node, Page } from './business'
 import { Workspace } from './Workspace'
+import { CoreManagement } from './CoreManagement'
+import type { CoreAPI } from './useCores'
 import { ArchiveAlerts, restoreLocked, type RestoreNote } from './ArchiveRecovery'
 import { snapshotWarning } from './Recovery'
 import { Landscape } from './Landscape'
@@ -50,7 +52,9 @@ function status(v: Snapshot, stale: boolean) {
 
 type Submit = (name: Action, index?: number) => void
 
-function Hero({ v, stale, disabled, submit }: {v: Snapshot; stale: boolean; disabled: boolean; submit: Submit}) {
+function Hero({ v, stale, disabled, submit, cores }: {
+  v: Snapshot; stale: boolean; disabled: boolean; submit: Submit; cores?: () => void
+}) {
   const [badge, title, hint] = status(v, stale)
   const installed = v.discovery === 'found'
   return <section className="hero panel" aria-label="实例状态">
@@ -74,7 +78,9 @@ function Hero({ v, stale, disabled, submit }: {v: Snapshot; stale: boolean; disa
             onClick={() => submit('Stop')}><Square />停止</button>
         </>}
         {v.canCancel && <button disabled={disabled} onClick={() => submit('CancelWait')}><X />取消本地等待</button>}
-        {v.canChoose && <button className={installed ? 'plain' : 'primary'} disabled={disabled}
+        {cores && (!installed || v.phase === 'error') &&
+          <button className="primary" onClick={cores}><Download />{v.discovery === 'not_installed' ? '下载核心' : '打开核心管理'}</button>}
+        {v.canChoose && <button className={installed ? 'plain' : cores ? '' : 'primary'} disabled={disabled}
           onClick={() => submit('SetInstallation')}><FolderOpen />{installed ? '更换安装' : '选择已有安装'}</button>}
         {(!installed || v.canChoose) && <button disabled={disabled || !v.canChoose} onClick={() => submit('Rediscover')}><RefreshCw />重新发现</button>}
       </div>
@@ -155,10 +161,11 @@ const navigation = [
   ['home', '首页', House], ['profiles', '配置', Files], ['groups', '订阅与分组', Rss],
   ['routes', '路由', Route],
   ['tests', '测试', Gauge], ['traffic', '连接与流量', ChartNoAxesCombined], ['logs', '日志', FileText],
-  ['diagnostics', '诊断', Activity], ['settings', '设置', Settings], ['backup', '备份与恢复', Archive],
+  ['diagnostics', '诊断', Activity], ['settings', '设置', Settings], ['cores', '核心管理', PackageOpen],
+  ['backup', '备份与恢复', Archive],
 ] as const
 
-export function App({ api }: { api: Desktop | (Desktop & Business) }) {
+export function App({ api }: { api: Desktop | (Desktop & Business & CoreAPI) }) {
   const [page, go] = useState<Page>('home')
   const [note, remember] = useState<RestoreNote>()
   const diagnostics = page === 'diagnostics'
@@ -188,7 +195,8 @@ export function App({ api }: { api: Desktop | (Desktop & Business) }) {
     }
     return <>
     {!node && v.restartNeeded && <div className="alert"><CircleAlert />有修改需要重启节点后才能生效。</div>}
-    <Hero v={summary} stale={stale || old} disabled={disabled} submit={submit} />
+    <Hero v={summary} stale={stale || old} disabled={disabled} submit={submit}
+      cores={!diagnostics && 'CoreList' in api ? () => go('cores') : undefined} />
     <Checkpoints v={summary} stale={stale || old} />
     {access}
     {diagnostics && <section className="panel facts" aria-label="运行环境">
@@ -209,7 +217,7 @@ export function App({ api }: { api: Desktop | (Desktop & Business) }) {
       <div className="brand"><span><AudioLines /></span>juejuncn VPN</div>
       <nav aria-label="主导航">
         {navigation.map(([key, label, Icon]) => <button key={key} aria-current={page === key ? 'page' : undefined}
-          onClick={() => go(key)}><Icon aria-hidden />{label}</button>)}
+          disabled={key === 'cores' && !('CoreList' in api)} onClick={() => go(key)}><Icon aria-hidden />{label}</button>)}
       </nav>
       <div className="settings">
         <label><ThemeIcon /><select aria-label="外观" value={theme} onChange={e => setTheme(e.target.value)}>
@@ -245,6 +253,8 @@ export function App({ api }: { api: Desktop | (Desktop & Business) }) {
           </select>}
           controls={<button disabled={disabled || !v.canStop} onClick={() => submit('Stop')}><Square />停止实例</button>} />
           : overview()}
+        {'CoreList' in api && <CoreManagement open={page === 'cores'} api={api} desktop={v}
+          refresh={retry} blocked={disabled || writeBlocked} verifying={!!note} home={() => go('home')} />}
       </>}
     </main>
   </div>
