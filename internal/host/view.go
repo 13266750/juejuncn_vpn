@@ -89,6 +89,9 @@ type Snapshot struct {
 	CanRefresh        bool             `json:"canRefresh"`
 	CanCancel         bool             `json:"canCancel"`
 	CanOperate        bool             `json:"canOperate"`
+
+	TUNPrivilegeWarning        bool `json:"tunPrivilegeWarning"`
+	KillSwitchPrivilegeWarning bool `json:"killSwitchPrivilegeWarning"`
 }
 
 func (s *Service) current() sidecar.Snapshot {
@@ -184,6 +187,9 @@ func (s *Service) GetSnapshot() Snapshot {
 		CanStart: idle && s.installation.State == sidecar.Found, CanChoose: idle,
 		CanStop:    available && (v.ProcessAlive || v.Phase == sidecar.Starting || s.job != nil && s.job.name == "start"),
 		CanRefresh: !s.ops.archive && (idle || available && s.job == nil && s.canRefresh(v)),
+
+		TUNPrivilegeWarning:        v.Preflight.TUNPrivilegeWarning,
+		KillSwitchPrivilegeWarning: v.Preflight.KillSwitchPrivilegeWarning,
 	}
 	if s.noticeGeneration == generation {
 		out.Notice = s.notice

@@ -99,12 +99,38 @@ func TestM3BindingProjectionsAndPartialEvidence(t *testing.T) {
 	assertSafe(t, geoChangeView(business.GeoChange{Files: []business.GeoFileResult{{Name: "untrusted", State: "untrusted"}}}))
 }
 
+func TestM3PrivilegeWarningsAreIndependentAndGenerationScoped(t *testing.T) {
+	x := newM3(t, nil)
+	x.f.change(func(v *sidecar.Snapshot) {
+		v.Preflight.KillSwitchPrivilegeWarning = true
+		v.Capabilities.KillSwitch = true
+	})
+	x.b.tun.KillSwitchPrivilegeWarning = true
+	x.b.tun.KillSwitchCapable = true
+	snap := x.GetSnapshot()
+	st := x.TunStatus(t.Context(), x.g, 1)
+	if !snap.ProtectionCapable || !snap.KillSwitchPrivilegeWarning || snap.TUNPrivilegeWarning ||
+		st.Issue.Code != "" || st.Data.TUNPrivilegeWarning || !st.Data.KillSwitchPrivilegeWarning ||
+		!st.Data.KillSwitchCapable || st.Data.Active || enableProblem(*st.Data).Code != "" {
+		t.Fatal("protection warning changed TUN eligibility or capability")
+	}
+	x.f.change(func(v *sidecar.Snapshot) {
+		v.Generation++
+		v.Preflight = sidecar.Check{TUNPrivilegeWarning: true}
+	})
+	next := x.GetSnapshot()
+	if next.Generation == snap.Generation || !next.TUNPrivilegeWarning || next.KillSwitchPrivilegeWarning {
+		t.Fatal("warning carried into a different generation")
+	}
+}
+
 func TestM3TunReadAndFailedReadback(t *testing.T) {
 	x := newM3(t, nil)
 	x.b.tunProblem = business.Issue{Code: business.KillSwitchFailed, Detail: "untrusted", Hint: "untrusted"}
 	x.b.tun.EnableIssue = business.Issue{Code: sidecar.NeedsPrivileges, Status: 412, Detail: business.TunUnknown, Hint: "untrusted"}
 	x.b.tun.Degraded = "untrusted"
 	x.b.tun.KillSwitchError = "untrusted"
+	x.b.tun.TUNPrivilegeWarning = true
 	x.b.tun.Node.TUN = true
 	status := x.TunStatus(t.Context(), x.g, 1)
 	if status.Issue.Code != "kill_switch_failed" || status.Data.EnableIssue.Detail != "tun_capability_unknown" ||
@@ -119,6 +145,7 @@ func TestM3TunReadAndFailedReadback(t *testing.T) {
 	}
 	off := x.SetTun(t.Context(), x.g, 2, false)
 	if off.Issue.Code != "kill_switch_failed" || off.Data.Readback.Code != "kill_switch_failed" || !off.Data.Current.Node.TUN ||
+		!off.Data.Current.TUNPrivilegeWarning || off.Data.Current.KillSwitchPrivilegeWarning ||
 		!awaitFull(t, x.Service, x.g).Node.TUN || !slices.Equal(x.b.tunChanges, []bool{false}) {
 		t.Fatal("disabled without confirmation")
 	}

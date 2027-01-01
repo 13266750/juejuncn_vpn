@@ -32,6 +32,7 @@ export function Notice({ issue, title }: { issue?: Issue; title?: string }) {
   const quiet = ['preparing', 'pending', 'confirmation_required'].includes(issue.code)
   const kind = issue.code === 'not_found' && issue.detail === 'object_missing' ? '对象已不存在'
     : issue.code === 'not_found' && issue.detail === 'endpoint_unavailable' ? '接口不可用'
+    : issue.code === 'needs_privileges' && issue.detail === 'tun_capability_unknown' ? categories.tun_capability_unknown
     : categories[issue.code] ?? '请核对状态'
   return <div className="alert" role={quiet ? 'status' : 'alert'}><CircleAlert aria-hidden />
     <div><strong>{title && title + ' · '}{kind}</strong>

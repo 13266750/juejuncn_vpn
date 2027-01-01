@@ -7,7 +7,7 @@ import type { Recovery } from './Recovery'
 import type { Controller } from './useBusiness'
 import { useRead } from './useRead'
 
-const capabilities: Record<string, string> = { available: '可用', unavailable: '不可用', unknown: '未知' }
+const capabilities: Record<string, string> = { available: '上游报告可用', unavailable: '上游报告不可用', unknown: '未知' }
 const protection: Record<string, string> = { off: '关闭', arming: '准备中', armed: '已启用', failed: '未生效' }
 
 function useTun(model: Controller) {
@@ -58,7 +58,7 @@ function TunPanel({ model, tun }: { model: Controller; tun: ReturnType<typeof us
   const current = result?.data?.current
   const codes = [status.issue?.code, result?.issue.code, rb?.code, s?.enableIssue.code, result?.issue.detail]
   const unknown = s?.capability === 'unknown' || codes.includes('tun_capability_unknown')
-  const privileges = s?.capability === 'unavailable' || codes.includes('needs_privileges')
+  const privileges = s?.capability === 'unavailable' || (!unknown && codes.includes('needs_privileges'))
   const conflict = s?.conflict || codes.includes('tun_conflict')
   const checked = !result?.issue.code && !rb?.code && current && current.node.tun === receipt?.target &&
     (receipt.target ? current.node.state === 'idle' && !current.node.running || current.active && current.node.running
@@ -78,9 +78,18 @@ function TunPanel({ model, tun }: { model: Controller; tun: ReturnType<typeof us
             ['运行读数', yesNo(s.active)], ['需重启节点', yesNo(s.node.restartNeeded)], ['降级', s.degraded || '无'],
           ]} />
         </details>
-        <p>断网保护 · {protection[s.node.killSwitch] ?? '未知'} · {s.killSwitchCapable ? '具备能力' : '不具备能力'}
+        <p>断网保护 · {protection[s.node.killSwitch] ?? '未知'} · {s.killSwitchCapable ? '上游报告支持' : '不具备能力'}
           {s.killSwitchError && ' · ' + s.killSwitchError}</p>
-        {s.enableIssue.code && s.enableIssue.code !== status.issue?.code && <Notice issue={s.enableIssue} title="启用受限" />}
+        {(s.tunPrivilegeWarning || s.killSwitchPrivilegeWarning) && <div className="alert" role="note">
+          <div>
+            <strong>启动预检提示权限不足</strong>
+            {s.tunPrivilegeWarning && <p>上游可能拒绝启用 TUN。</p>}
+            {s.killSwitchPrivilegeWarning && <p>能力读数不能证明断网保护已生效。</p>}
+            <p>请核对 Windows 管理员或服务授权。</p>
+          </div>
+        </div>}
+        {s.enableIssue.code && s.enableIssue.code !== status.issue?.code && s.enableIssue.code !== status.issue?.detail &&
+          <Notice issue={s.enableIssue} title="启用受限" />}
       </>}
       {status.issue?.code !== result?.issue.code && status.issue?.code !== rb?.code && <Notice issue={status.issue} />}
       <Notice issue={result?.issue} /><Notice issue={rb} title="TUN 回读异常" />
@@ -99,9 +108,10 @@ function TunPanel({ model, tun }: { model: Controller; tun: ReturnType<typeof us
       action={confirm ? '确认启用' : '确认关闭'} cancel={() => tun.ask(undefined)}
       disabled={!eligible} accept={() => tun.change(confirm)}>
       <p>系统路由和 DNS 可能改变，连接可能短暂中断。</p>
-      <p>{confirm ? '宿主将先核对授权和占用，再恢复自有系统代理。恢复后可能直连，恢复失败将中止启用。'
+      {confirm && s?.tunPrivilegeWarning && <p className="alert">启动预检提示 TUN 权限不足。上游可能拒绝启用，届时不会自动重新接管系统代理。</p>}
+      <p>{confirm ? '宿主将先核对上游能力和占用，再恢复自有系统代理。恢复后可能直连，恢复失败将中止启用。'
         : '关闭后可能出现直连。请先核对路由和 DNS 恢复，再决定是否接管系统代理。'}</p>
-      <p>断网保护独立生效，不会自动调整。</p>
+      <p>{s?.killSwitchPrivilegeWarning && '启动预检提示断网保护权限不足。'}断网保护由上游单独控制，切换 TUN 不会自动调整保护。</p>
     </Confirm>}
   </div>
 }

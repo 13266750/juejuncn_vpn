@@ -22,6 +22,15 @@ import (
 // Run only with a verified, disposable Windows portable copy. The configured
 // executable must never fall back to an installation found on this computer.
 func TestRealThroneAcceptance(t *testing.T) {
+	runRealThrone(t, false)
+}
+
+// TestRealThroneTunReadOnly never enters the settings or archive exercises.
+func TestRealThroneTunReadOnly(t *testing.T) {
+	runRealThrone(t, true)
+}
+
+func runRealThrone(t *testing.T, readOnly bool) {
 	exe := os.Getenv("THRONE_ACCEPTANCE_EXE")
 	if exe == "" {
 		t.Skip("THRONE_ACCEPTANCE_EXE is unset")
@@ -42,6 +51,7 @@ func TestRealThroneAcceptance(t *testing.T) {
 	}) {
 		t.Fatal("requires ordinary desktop integrity")
 	}
+	t.Logf("identity: adminMember=%t integrity=medium elevatedFlag=%t", admin, windows.GetCurrentProcessToken().IsElevated())
 	d := sidecar.Discover(exe, "")
 	if d.State != sidecar.Found || len(d.Candidates) != 1 || d.Candidates[0].Path != exe {
 		t.Fatalf("Discover: %s reason=%s, expected the explicit portable executable", d.State, d.Reason)
@@ -112,6 +122,9 @@ func TestRealThroneAcceptance(t *testing.T) {
 	host := &Service{supervisor: owner, epoch: 1}
 	generation := host.generation(v)
 	api, p := business.Open(owner, v.Generation, func() bool {
+		if readOnly {
+			return false
+		}
 		host.mu.Lock()
 		defer host.mu.Unlock()
 		return host.supervisor == owner && host.canWrite(generation, host.current())
@@ -124,6 +137,30 @@ func TestRealThroneAcceptance(t *testing.T) {
 		node.State, node.Running, node.HasProfile, node.TUN, node.SystemProxy, node.RestartNeeded)
 	if node.Running || node.HasProfile || node.TUN || node.SystemProxy {
 		t.Fatal("unexpected activity in new data directory")
+	}
+	if readOnly {
+		t.Logf("Preflight: tunPrivilegeWarning=%t killSwitchPrivilegeWarning=%t",
+			pre.TUNPrivilegeWarning, pre.KillSwitchPrivilegeWarning)
+		for _, delay := range []time.Duration{0, 3 * time.Second} {
+			if delay != 0 {
+				time.Sleep(delay)
+				if owner.Refresh(ctx) != nil {
+					t.Fatal("could not refresh authenticated status")
+				}
+			}
+			st, p := api.TunStatus(ctx)
+			requireRealThroneOK(t, "TunStatus", p)
+			got := tunView(st)
+			t.Logf("TunStatus after %s: capability=%s conflict=%t active=%t enableIssue=%s protection=%s capable=%t tunWarning=%t protectionWarning=%t",
+				delay, got.Capability, got.Conflict, got.Active, got.EnableIssue.Code, got.Node.KillSwitch, got.KillSwitchCapable,
+				got.TUNPrivilegeWarning, got.KillSwitchPrivilegeWarning)
+			if owner.Snapshot().Generation != v.Generation || !got.Headless || !got.Core || got.Active || got.Node.TUN ||
+				got.Node.Running || got.Node.SystemProxy || got.TUNPrivilegeWarning != pre.TUNPrivilegeWarning ||
+				got.KillSwitchPrivilegeWarning != pre.KillSwitchPrivilegeWarning {
+				t.Fatal("unexpected runtime state or preflight warning mismatch")
+			}
+		}
+		return
 	}
 
 	t.Run("Groups", func(t *testing.T) {

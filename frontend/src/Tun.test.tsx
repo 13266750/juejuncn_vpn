@@ -7,6 +7,66 @@ setup()
 const running = node({ running: true, hasProfile: true, state: 'running' })
 const active = tun({ node: { ...running, tun: true }, active: true })
 describe('TUN 预检与回读', () => {
+  it('上游报告支持时仍提示两项预检警告，412 和独立回读不会点亮隧道', async () => {
+    const f = fixture()
+    const state = tun({ tunPrivilegeWarning: true, killSwitchPrivilegeWarning: true, killSwitchCapable: true })
+    const denied = { ...problem('needs_privileges', '隧道需要系统授权，请检查核心权限和服务安装状态。'), status: 412 }
+    f.api.TunStatus.mockImplementation(async (g, q) => reply(g, q, state))
+    f.api.SetTun.mockImplementation(async (g, q) => reply(g, q, { current: state, readback: ok }, denied))
+    await mount(f)
+    expect(screen.getByText(/上游报告可用/)).toBeTruthy()
+    expect(screen.getByText(/断网保护 · 关闭 · 上游报告支持/)).toBeTruthy()
+    expect(screen.getByRole('note').textContent).toMatch(/启动预检提示权限不足.*TUN.*断网保护.*Windows/)
+    expect(screen.queryByText('需要系统授权')).toBeNull()
+    await click('启用 TUN')
+    expect(screen.getByRole('dialog').textContent).toMatch(/TUN 权限不足.*可能拒绝.*可能直连.*断网保护权限不足/)
+    expect(f.api.SetTun).not.toHaveBeenCalled()
+    await click('确认启用')
+    expect(screen.getByText('needs_privileges · 412')).toBeTruthy()
+    expect(screen.getByText(denied.hint)).toBeTruthy()
+    expect(screen.getByText(/上游可能拒绝启用 TUN/)).toBeTruthy()
+    expect(screen.getByText(/操作未确认.*隧道未运行/)).toBeTruthy()
+    expect(screen.queryByText('TUN 已启用')).toBeNull()
+    expect(f.api.SetTun).toHaveBeenCalledTimes(1)
+    expect(f.api.ProxyTakeover).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('两项预检警告独立展示，换代同时清除提示和确认框，TUN 警告 %s', async tunOnly => {
+    const f = fixture()
+    const state = tun({ tunPrivilegeWarning: tunOnly, killSwitchPrivilegeWarning: !tunOnly })
+    f.api.TunStatus.mockImplementationOnce(async (g, q) => reply(g, q, state))
+    await mount(f)
+    const warning = screen.getByRole('note').textContent
+    expect(warning).toContain(tunOnly ? '上游可能拒绝启用 TUN' : '不能证明断网保护已生效')
+    expect(warning).not.toContain(tunOnly ? '断网保护' : 'TUN')
+    await click('启用 TUN')
+    expect(screen.getByRole('dialog').textContent).toContain(tunOnly ? 'TUN 权限不足' : '断网保护权限不足')
+    f.desktop.generation = 'example.new.generation'
+    await tick()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText(/启动预检提示/)).toBeNull()
+    expect(screen.getByText(/上游报告可用/)).toBeTruthy()
+    expect(f.api.SetTun).not.toHaveBeenCalled()
+  })
+
+  it('412 后仍在自检时保留状态码和等待指引，不断言永久缺少权限', async () => {
+    const f = fixture()
+    const pending = problem('tun_capability_unknown', '等待自检完成后重新检查。')
+    const rejected = { ...problem('needs_privileges', pending.hint), detail: pending.code, status: 412 }
+    f.api.SetTun.mockImplementation(async (g, q) => reply(g, q, {
+      current: tun({ capability: 'unknown', enableIssue: pending }), readback: ok,
+    }, rejected))
+    await mount(f)
+    await click('启用 TUN')
+    await click('确认启用')
+    expect(screen.getByText('needs_privileges · tun_capability_unknown · 412')).toBeTruthy()
+    expect(screen.getByText(pending.hint)).toBeTruthy()
+    expect(screen.getByText(/请等待核心自检完成/)).toBeTruthy()
+    expect(screen.queryByText('需要系统授权')).toBeNull()
+    expect(screen.queryByText(/CAP_NET_ADMIN/)).toBeNull()
+    expect(button('启用 TUN').disabled).toBe(true)
+  })
+
   it('节点断开完成即重新核对 TUN，单独的配置标记不会继续点亮运行态', async () => {
     const f = fixture({ node: active.node })
     f.api.TunStatus.mockImplementationOnce(async (g, q) => reply(g, q, active))

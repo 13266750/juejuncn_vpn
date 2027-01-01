@@ -104,6 +104,7 @@ function Checkpoints({ v, stale }: { v: Snapshot; stale: boolean }) {
 function Details({ v }: { v: Snapshot }) {
   const known = !!v.nodeState
   const supported = (ok: boolean) => !known ? unknown : ok ? '支持' : '不支持'
+  const capability = (value: string, warning: boolean) => warning ? value + ' · 预检提示权限不足' : value
   const mode = !known ? unknown : [v.tun && 'TUN', v.systemProxy && '系统代理'].filter(Boolean).join(' + ') || '本地入口'
   const rows = [
     ['安装来源', v.discovery === 'found' ? v.candidates?.[0]?.source ?? unknown : '未选择'],
@@ -111,13 +112,14 @@ function Details({ v }: { v: Snapshot }) {
     ['核心状态', !known ? unknown : v.coreAlive ? '运行中' : '未运行'],
     ['当前配置 ID', known ? v.profileId || '无' : unknown],
     ['上游模式', mode], ['无界面运行', supported(v.headless)],
-    ['TUN 能力', v.tunKnown ? supported(v.tunCapable) : unknown],
-    ['断网保护能力', supported(v.protectionCapable)], ['断网保护状态', protection[v.protection] ?? unknown],
+    ['TUN 能力', capability(v.tunKnown ? supported(v.tunCapable) : unknown, v.tunPrivilegeWarning)],
+    ['断网保护能力', capability(supported(v.protectionCapable), v.killSwitchPrivilegeWarning)],
+    ['断网保护状态', protection[v.protection] ?? unknown],
   ]
   return <section className="panel details">
     <h2>运行信息</h2>
     <dl>{rows.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
-    <p className="note">模式由上游报告，系统网络设置未在此检查。</p>
+    <p className="note">模式和能力由上游报告，系统网络设置未在此检查。</p>
   </section>
 }
 

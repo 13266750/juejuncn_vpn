@@ -26,6 +26,29 @@ func assertClean(t *testing.T, v any) {
 	}
 }
 
+func TestParseCheckPrivilegeWarnings(t *testing.T) {
+	const tun = "Tun: unavailable: neither Throne nor its core runs elevated"
+	const kill = "kill switch: unavailable: neither Throne nor its core runs elevated"
+	for _, tc := range []struct {
+		input     string
+		warnings  int
+		tun, kill bool
+	}{
+		{"[WARN] " + tun + "\r\n[WARN] " + kill + "; kill_switch is off in the settings", 2, true, true},
+		{"[WARN] " + tun + " (the core's grant predates an update and must be renewed); " + canary, 1, true, false},
+		{"[WARN] " + kill + "; " + canary + "\n  fix: " + canary, 1, false, true},
+		{"[WARN] Tun: unavailable: wintun.dll is missing next to the core\n[WARN] Tun owner: " + canary, 2, false, false},
+		{"[INFO] " + tun + "\n[ OK ] " + kill + "\n[WARN] " + tun + " extra\n[WARN] unrelated: " + kill, 2, false, false},
+	} {
+		got := ParseCheck([]byte(cleanCheck+tc.input), 0)
+		if got.Warnings != tc.warnings || got.TUNPrivilegeWarning != tc.tun || got.KillSwitchPrivilegeWarning != tc.kill ||
+			got.Code != OK || got.Instance != "free" {
+			t.Error("preflight warning misclassified")
+		}
+		assertClean(t, got)
+	}
+}
+
 func TestParseCheck(t *testing.T) {
 	out := cleanCheck + "[WARN] Tun: " + canary + "\r\n  fix: " + canary + "\n[INFO] core: ThroneCore 1.2.3\n"
 	c := ParseCheck([]byte(out), 0)

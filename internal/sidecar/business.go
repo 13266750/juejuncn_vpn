@@ -132,6 +132,9 @@ type RuntimeStatus struct {
 	TunConflict     bool
 	KillSwitchError string
 	RouteKnown      bool
+
+	TUNPrivilegeWarning        bool
+	KillSwitchPrivilegeWarning bool
 }
 
 func ProjectRuntime(v Snapshot, st *throne.Status) (RuntimeStatus, Problem) {
@@ -140,7 +143,10 @@ func ProjectRuntime(v Snapshot, st *throne.Status) (RuntimeStatus, Problem) {
 		return RuntimeStatus{}, p
 	}
 	r := RuntimeStatus{Node: v.Node, Capabilities: v.Capabilities, Core: v.CoreAlive, Degraded: v.Degraded,
-		TunConflict: st.TunConflict != nil, RouteKnown: st.Route != (throne.Route{})}
+		TunConflict: st.TunConflict != nil, RouteKnown: st.Route != (throne.Route{}),
+		TUNPrivilegeWarning:        v.Preflight.TUNPrivilegeWarning,
+		KillSwitchPrivilegeWarning: v.Preflight.KillSwitchPrivilegeWarning,
+	}
 	if st.KillSwitchError != nil && v.Node.KillSwitch == "failed" {
 		r.KillSwitchError = known(*st.KillSwitchError, "privilege", "unsupported", "config",
 			"overridden", "tampered", "crash", "timeout", "internal")

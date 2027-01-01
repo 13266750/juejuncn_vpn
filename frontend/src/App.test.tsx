@@ -11,6 +11,7 @@ function snapshot(fields: Partial<Snapshot> = {}): Snapshot {
     updatedAt: new Date().toISOString(), stale: false, processAlive: false, apiReachable: false,
     coreAlive: false, nodeRunning: false, nodeState: '', profileId: '', version: '', coreVersion: '',
     headless: false, tunKnown: false, tunCapable: false, protectionCapable: false, tun: false,
+    tunPrivilegeWarning: false, killSwitchPrivilegeWarning: false,
     systemProxy: false, protection: '', restartNeeded: false, degraded: '', port: 9095,
     problem: ok, notice: ok, diagnostics: [], pending: '', canStart: false, canChoose: true,
     canStop: false, canRefresh: false, canCancel: false, canOperate: false, ...fields,
@@ -32,6 +33,16 @@ afterEach(() => {
 })
 
 describe('desktop state', () => {
+  it('pairs each reported capability with its own preflight warning', async () => {
+    const api = desktop(async () => snapshot({
+      discovery: 'found', phase: 'ready', nodeState: 'idle', processAlive: true, coreAlive: true, apiReachable: true,
+      tunKnown: true, tunCapable: true, protectionCapable: true, killSwitchPrivilegeWarning: true,
+    }))
+    render(<App api={api} />)
+    expect((await screen.findByText('断网保护能力')).parentElement?.textContent).toContain('支持 · 预检提示权限不足')
+    expect(screen.getByText('TUN 能力').parentElement?.textContent).toBe('TUN 能力支持')
+  })
+
   it('distinguishes API readiness from a running node and shows upstream-only mode', async () => {
     const api = desktop(async () => snapshot({
       discovery: 'found', phase: 'ready', canOperate: true, processAlive: true,

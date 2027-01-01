@@ -171,6 +171,9 @@ type TunStatus struct {
 	Degraded          string `json:"degraded"`
 	KillSwitchCapable bool   `json:"killSwitchCapable"`
 	KillSwitchError   string `json:"killSwitchError"`
+
+	TUNPrivilegeWarning        bool `json:"tunPrivilegeWarning"`
+	KillSwitchPrivilegeWarning bool `json:"killSwitchPrivilegeWarning"`
 }
 type TunChange struct {
 	Current  *TunStatus `json:"current,omitempty"`
@@ -180,7 +183,10 @@ type TunChange struct {
 func tunView(in business.TunStatus) TunStatus {
 	v := TunStatus{Node: Node(in.Node), Headless: in.Headless, Core: in.Core, Capability: in.Capability,
 		Conflict: in.Conflict, EnableIssue: businessIssue(in.EnableIssue), Active: in.Active,
-		Degraded: in.Degraded, KillSwitchCapable: in.KillSwitchCapable, KillSwitchError: in.KillSwitchError}
+		Degraded: in.Degraded, KillSwitchCapable: in.KillSwitchCapable, KillSwitchError: in.KillSwitchError,
+		TUNPrivilegeWarning:        in.TUNPrivilegeWarning,
+		KillSwitchPrivilegeWarning: in.KillSwitchPrivilegeWarning,
+	}
 	switch v.Capability {
 	case "available", "unavailable":
 	default:

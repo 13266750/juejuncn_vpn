@@ -20,6 +20,11 @@ type TunStatus struct {
 	Degraded          string       `json:"degraded"`
 	KillSwitchCapable bool         `json:"killSwitchCapable"`
 	KillSwitchError   string       `json:"killSwitchError"`
+
+	// Startup evidence for this generation only. Neither flag overrides the
+	// authenticated capability, an enable decision, or live protection state.
+	TUNPrivilegeWarning        bool `json:"tunPrivilegeWarning"`
+	KillSwitchPrivilegeWarning bool `json:"killSwitchPrivilegeWarning"`
 }
 
 type TunChange struct {
@@ -34,7 +39,10 @@ func (s *Session) TunStatus(ctx context.Context) (TunStatus, Issue) {
 	}
 	c := r.Capabilities
 	out := TunStatus{Node: r.Node, Headless: c.Headless, Core: r.Core, Capability: "unknown",
-		Conflict: r.TunConflict, Degraded: r.Degraded, KillSwitchCapable: c.KillSwitch, KillSwitchError: r.KillSwitchError}
+		Conflict: r.TunConflict, Degraded: r.Degraded, KillSwitchCapable: c.KillSwitch, KillSwitchError: r.KillSwitchError,
+		TUNPrivilegeWarning:        r.TUNPrivilegeWarning,
+		KillSwitchPrivilegeWarning: r.KillSwitchPrivilegeWarning,
+	}
 	if c.TUNKnown {
 		out.Capability = "unavailable"
 		if c.TUN {

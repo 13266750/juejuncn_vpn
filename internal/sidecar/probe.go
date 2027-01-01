@@ -22,6 +22,9 @@ type Check struct {
 	Code        Code   `json:"code"`
 	pid         int
 	listener    string
+
+	TUNPrivilegeWarning        bool `json:"tunPrivilegeWarning"`
+	KillSwitchPrivilegeWarning bool `json:"killSwitchPrivilegeWarning"`
 }
 
 var (
@@ -48,6 +51,15 @@ func ParseCheck(output []byte, exit int) Check {
 			c.Info++
 		case "[WARN":
 			c.Warnings++
+			// Throne 1.5.0 Windows has no machine-readable warning codes.
+			// Match only the known reason, ignoring grant and settings notes.
+			reason, _, _ := strings.Cut(body, ";")
+			switch strings.TrimSuffix(reason, " (the core's grant predates an update and must be renewed)") {
+			case "Tun: unavailable: neither Throne nor its core runs elevated":
+				c.TUNPrivilegeWarning = true
+			case "kill switch: unavailable: neither Throne nor its core runs elevated":
+				c.KillSwitchPrivilegeWarning = true
+			}
 		case "[FAIL":
 			c.Failures++
 			if c.Code == OK {

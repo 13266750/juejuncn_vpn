@@ -265,6 +265,35 @@ func TestSetTunExplicitlyClearsFailedResumeOnlyWithReadyLease(t *testing.T) {
 	}
 }
 
+func TestTunPrivilegeWarningsRemainAdvisoryThroughDenial(t *testing.T) {
+	s, f := tunFixture(t)
+	f.view.Preflight.TUNPrivilegeWarning = true
+	f.view.Preflight.KillSwitchPrivilegeWarning = true
+	f.status.Capabilities.KillSwitch = true
+	before, p := s.TunStatus(t.Context())
+	check(t, p, "")
+	if !before.TUNPrivilegeWarning || !before.KillSwitchPrivilegeWarning || before.EnableIssue.Code != "" ||
+		before.Capability != "available" || !before.KillSwitchCapable || before.Node.KillSwitch != "off" || before.Active {
+		t.Fatal("startup warning changed live evidence or disappeared")
+	}
+	f.setModes = func(m throne.Modes) (*throne.Status, error) {
+		checkTunOnly(t, m, true)
+		return nil, reject(throne.CodeNeedsPrivileges, 412)
+	}
+	c, p := s.SetTun(t.Context(), true)
+	check(t, p, sidecar.NeedsPrivileges)
+	if p.Status != 412 || p.Detail != "" || p.LocalHint() == "" || c.Readback.Code != "" || c.Current == nil ||
+		*c.Current != before || f.tunWrites != 1 || f.statusReads != 3 {
+		t.Fatal("privilege denial or same-generation readback lost")
+	}
+	f.view.Generation++
+	got, p := s.TunStatus(t.Context())
+	check(t, p, sidecar.StaleGeneration)
+	if got != (TunStatus{}) {
+		t.Fatal("stale generation exposed diagnostics")
+	}
+}
+
 func TestTunReadOnlyEligibilityAndPendingPrivilegeCheck(t *testing.T) {
 	s, f := tunFixture(t)
 	f.status.Capabilities.Tun = nil

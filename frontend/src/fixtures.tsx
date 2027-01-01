@@ -63,6 +63,7 @@ export function proxy(fields: Partial<ProxyState> = {}): ProxyState {
 }
 export function tun(fields: Partial<TunStatus> = {}): TunStatus {
   return { node: node(), headless: true, core: true, capability: 'available', conflict: false, enableIssue: ok,
+    tunPrivilegeWarning: false, killSwitchPrivilegeWarning: false,
     active: false, degraded: '', killSwitchCapable: false, killSwitchError: '', ...fields }
 }
 
@@ -72,6 +73,7 @@ export function fixture(fields: Partial<BusinessSnapshot> = {}) {
     updatedAt: new Date().toISOString(), stale: false, processAlive: true, apiReachable: true,
     coreAlive: true, nodeRunning: false, nodeState: 'idle', profileId: '', version: '', coreVersion: '',
     headless: true, tunKnown: false, tunCapable: false, protectionCapable: false, tun: false,
+    tunPrivilegeWarning: false, killSwitchPrivilegeWarning: false,
     systemProxy: false, protection: '', restartNeeded: false, degraded: '', port: 0,
     problem: ok, notice: ok, diagnostics: [], pending: '', canStart: false, canChoose: false,
     canStop: true, canRefresh: true, canCancel: false, canOperate: true,

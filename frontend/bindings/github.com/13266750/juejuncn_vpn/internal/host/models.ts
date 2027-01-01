@@ -439,6 +439,8 @@ export interface Snapshot {
     "canRefresh": boolean;
     "canCancel": boolean;
     "canOperate": boolean;
+    "tunPrivilegeWarning": boolean;
+    "killSwitchPrivilegeWarning": boolean;
 }
 
 export interface Traffic {
@@ -463,6 +465,8 @@ export interface TunStatus {
     "degraded": string;
     "killSwitchCapable": boolean;
     "killSwitchError": string;
+    "tunPrivilegeWarning": boolean;
+    "killSwitchPrivilegeWarning": boolean;
 }
 
 export interface Update {
