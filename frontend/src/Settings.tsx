@@ -1,109 +1,167 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react'
-import { Globe, Power } from 'lucide-react'
-import type { GeoChange, Result } from './business'
-import { bytes, Confirm, Notice, seconds } from './common'
-import { CoreSettings } from './CoreSettings'
-import type { Controller, Ready } from './useBusiness'
-import { useRead } from './useRead'
+import { useState, type FormEvent } from 'react'
+import { Network, Power, Settings2, ShieldCheck } from 'lucide-react'
+import { core, port, ready, version, type ManagedSettings, type ProxyPlanView, type TunPlanView } from './managed'
+import { usePreview, useQuery, type Model } from './useManaged'
+import { Confirm, Facts, Notice, yesNo } from './common'
 
-function Login({ model }: { model: Controller }) {
-  const { session, visible, platform, free, gate } = model
-  const state = useRead(session, 'login', visible, session.api.AutostartStatus)
-  const { data, issue } = state
-  const external = issue?.code === 'external_change' || !issue?.code && data?.present && !data.enabled
-  const known = state.ready && !!data && !issue?.code && !external
-  const enabled = !!(data?.present && data.enabled)
-  const allowed = known && platform && free && !model.writeBlocked
-  async function toggle() {
-    if (!allowed) return
-    const reply = await session.mutate('login', (g, q) => session.api.SetAutostart(g, q, !enabled))
-    if (reply) state.adopt(reply.data, reply.issue, reply.requestId)
-    else state.refresh()
+const fields = [['http', 'HTTP / 混合端口'], ['socks', 'SOCKS 端口'], ['clashApi', 'Clash API 端口'], ['stats', 'Stats 端口']] as const
+function Preferences({ m, saved }: { m: Model; saved: ManagedSettings }) {
+  const [edit, set] = useState(saved)
+  const invalid = fields.some(([key]) => !port(edit[key]))
+  const conflict = edit.http === edit.clashApi || new Set([edit.http, edit.socks, edit.stats]).size !== 3
+  const error = invalid ? '端口须为 1024 至 65535 的整数。' : conflict ? '同一内核的监听端口不能重复。' : ''
+  function save(e: FormEvent) {
+    e.preventDefault()
+    if (!error) void m.run('保存设置', (a, r) => a.SaveSettings(r, { ...edit, dns: 'system' }), '设置已保存，需在首页确认应用。')
   }
-  return <section className="panel block">
-    <div className="heading"><h2><Power />登录启动</h2>
-      <button disabled={!platform || state.loading || !free} onClick={state.refresh}>复查登录项</button></div>
-    <div className="heading">
-      <strong role="status">{gate.exclusive === 'login' ? '正在核对登记…' : external ? '登录项被外部改写，请在系统设置中核对'
-        : !known ? '登录启动状态未知' : enabled ? '已登记，内容一致' : '未登记'}</strong>
-      {known && <button role="switch" aria-checked={enabled} aria-label="登录时启动界面" className="login-switch"
-        disabled={!allowed} onClick={toggle}><i />{enabled ? '已开启' : '已关闭'}</button>}
+  return <form className="stack" onSubmit={save} noValidate>
+    <div className="fields">
+      {fields.map(([key, text]) => <label key={key} className="field">{text}
+        <input type="number" min="1024" max="65535" required value={edit[key] || ''}
+          aria-invalid={!port(edit[key])} onChange={e => set({ ...edit, [key]: Number(e.target.value) })} /></label>)}
     </div>
-    <Notice issue={issue} />
-    <p>仅登记当前用户的界面程序。系统可能另行禁止登录启动，登记成功不保证登录后实际运行。</p>
+    {error && <span role="alert" className="field-error">{error}</span>}
+    <p>sing-box 使用混合入口和 Clash API，Xray 使用 HTTP、SOCKS 和 Stats。DNS 仅支持系统解析。</p>
+    <div className="fields">
+      <label className="field">日志级别<select value={edit.logLevel} onChange={e => set({ ...edit, logLevel: e.target.value })}>
+        <option value="error">错误</option><option value="warning">警告</option></select></label>
+      <label className="choice"><input type="checkbox" checked={edit.observe} onChange={e => set({ ...edit, observe: e.target.checked })} />请求运行观测</label>
+    </div>
+    <p>观测仅保存偏好，实际启用取决于版本能力和隔离授权。</p>
+    <div><button className="primary" disabled={m.disabled || !!error}>保存设置</button></div>
+  </form>
+}
+
+const scopes: Record<string, string> = {
+  wininet_default: 'Windows 当前用户', network_service: '所选网络服务', gnome_session: 'GNOME 当前会话',
+}
+const scopeName = (key: string) => Object.hasOwn(scopes, key) ? scopes[key] : '范围待核对'
+const safeService = (s: string) => /^[\p{L}\p{N} _().+-]{1,255}$/u.test(s) && s.trim() === s && !s.startsWith('-')
+const platform = { platform: true, every: () => 8000 }
+
+function Proxy({ m }: { m: Model }) {
+  const v = m.view
+  const [selection, select] = useState<string[]>([])
+  const [restore, confirm] = useState(false)
+  const { preview, plan, clear, accept, opener } = usePreview<ProxyPlanView>(m)
+  const status = useQuery(m, (a, r) => a.ProxyStatus(r, selection),
+    { ...platform, key: JSON.stringify([selection, v.proxyActive, v.proxyWarning.code]) })
+  const data = status.partial
+  const services = (data?.services ?? []).filter(safeService)
+  const allowed = selection.every(s => services.includes(s)) && selection.length <= 8 &&
+    (!services.length && data?.scope !== 'network_service' || selection.length > 0)
+  const pending = v.proxyWarning.code || v.recovery.code === 'proxy_recovery_required' || data?.pending
+  const owned = v.proxyActive || data?.active
+  const external = data?.external || status.error === 'external_change' || status.error === 'external_proxy'
+  const canRestore = !!(pending || owned)
+  const disabled = m.disabled || !status.data || !allowed || !ready(v) || v.mode === 'tun' ||
+    !!(pending || owned || external || data?.warning.code)
+  return <section className="panel block">
+    <h2><Network aria-hidden />系统代理</h2>
+    <strong role="status">{pending ? '待恢复，请保留原入口' : external ? '检测到外部代理或外部改动'
+      : owned ? '本应用已接管' : status.loading ? '正在检查系统代理…' : status.error ? '状态待核对' : '未接管'}</strong>
+    <Notice code={status.error || data?.warning.code} />
+    {external && <p>不会覆盖外部设置，请先在系统中核对。</p>}
+    {data && <p>{scopeName(data.scope)}{data.hasBypass ? ' · 已设置绕过列表' : ''}
+      {data.host === '127.0.0.1' && port(data.port) && data.active && ' · 127.0.0.1:' + data.port}</p>}
+    {!!services.length && <fieldset disabled={!!(m.blocked || owned || pending)}><legend>作用服务（最多 8 个）</legend>
+      <div className="pick-list">{services.map(s => <label className="choice" key={s}>
+        <input type="checkbox" checked={(owned ? data?.selected : selection)?.includes(s) ?? false}
+          disabled={selection.length >= 8 && !selection.includes(s)}
+          onChange={e => select(e.target.checked ? [...selection, s] : selection.filter(x => x !== s))} />{s}</label>)}</div>
+    </fieldset>}
+    {selection.length > 0 && <div><button disabled={m.blocked} onClick={() => select([])}>重置范围</button></div>}
+    {!ready(v) && <p>接管需要已核实的本机入口。恢复不依赖内核运行。</p>}
+    {v.mode === 'tun' && <p>接管前请先关闭 TUN。</p>}
+    <div className="row">
+      <button disabled={disabled} onClick={() => preview((a, r) => a.ProxyPreview(r, selection))}>预览接管</button>
+      <button disabled={m.blocked || !canRestore} onClick={() => confirm(true)}>恢复系统代理</button>
+    </div>
+    {plan && <Confirm opener={opener} title="确认接管系统代理" action="确认接管" cancel={clear}
+      disabled={disabled || plan.host !== '127.0.0.1' || plan.port !== v.http || !Object.hasOwn(scopes, plan.scope) ||
+        (plan.services?.length ?? 0) !== selection.length || !selection.every(s => plan.services?.includes(s))}
+      accept={() => accept(id => m.run('接管', (a, r) => a.ProxyTakeover(r, id), '接管已提交，请核对代理状态。'))}>
+      <p>{scopeName(plan.scope)} · {plan.services?.filter(safeService).join('、')}</p>
+      <p>本次授权仅用一次。HTTP 和 HTTPS 将指向 {plan.host === '127.0.0.1' && plan.port === v.http ? '127.0.0.1:' + plan.port : '未核实的入口'}，
+        保留原绕过列表。停止或切换时恢复原设置，再次接管需重新确认。</p>
+    </Confirm>}
+    {restore && <Confirm title="确认恢复系统代理" action="确认恢复" cancel={() => confirm(false)}
+      disabled={m.blocked || !canRestore} accept={() => {
+        confirm(false)
+        void m.run('恢复代理', (a, r) => a.ProxyRestore(r), '已请求恢复，请核对系统代理。', { recover: true })
+      }}><p>恢复本应用接管前的设置，网络路径可能变化。遇到外部改动需手动核对，恢复失败将阻止后续写入。</p></Confirm>}
   </section>
 }
 
-const files = new Set(['geoip.dat', 'geosite.dat'])
-const outcomes: Record<string, string> = { downloaded: '已下载', skipped: '已跳过', failed: '下载失败' }
-function Downloads({ result: { data, issue } }: { result: Result<GeoChange> }) {
-  const pending = data?.downloading || issue.code === 'pending'
-  return <div className="stack inset">
-    <Notice issue={issue} /><Notice issue={data?.readback} title="清单回读异常" />
-    {pending ? <p role="status">仍在下载，请稍后复查清单。当前清单只说明文件是否存在。</p>
-      : issue.code === 'timeout' || !data?.files?.length ? <p>下载结果未知，请复查清单。</p>
-      : <ol>{data.files.filter(f => files.has(f.name)).map(f => <li key={f.name}>
-          <strong>{f.name} · {outcomes[f.state] ?? '结果待核对'}</strong><Notice issue={f.issue} />
-        </li>)}</ol>}
-  </div>
-}
-
-function Geo({ model }: { model: Ready }) {
-  const { session, free, allowed, gate } = model
-  const list = useRead(session, 'geo', !model.stale, session.api.GeoAssets)
-  const [receipt, setReceipt] = useState<Result<GeoChange>>()
-  const [confirm, ask] = useState<boolean>()
-  const locked = !allowed || !free || !list.ready || !list.data || !!list.issue?.code
-  useLayoutEffect(() => { ask(undefined) }, [allowed, list.result])
-  async function update(onlyMissing: boolean) {
-    ask(undefined)
-    if (locked) return
-    setReceipt(undefined)
-    const reply = await session.mutate('geo', (g, q) => session.api.UpdateGeoAssets(g, q, onlyMissing))
-    if (!reply) return
-    setReceipt(reply)
-    if (reply.data?.current) list.adopt(reply.data.current, reply.data.readback, reply.requestId)
-  }
+function Tun({ m }: { m: Model }) {
+  const v = m.view
+  const [clean, confirm] = useState(false)
+  const { preview, plan, clear, accept, opener } = usePreview<TunPlanView>(m)
+  const key = JSON.stringify([v.mode, v.phase, v.proxyActive, v.tunWarning.code])
+  const info = useQuery(m, (a, r) => a.InspectTun(r), { ...platform, key })
+  const status = useQuery(m, (a, r) => a.TunStatus(r), { platform: true, key, enabled: !!info.data })
+  const t = info.partial
+  const enabled = !!(t?.enabled || v.mode === 'tun')
+  const pending = !!(v.tunWarning.code || v.recovery.code === 'tun_cleanup_pending' || t?.pending)
+  const wrongCore = v.kind === 'xray' || t?.kind === 'xray'
+  const approved = t?.approved && v.tun && t.elevated && t.resourcesReady
+  const disabled = m.disabled || pending || !ready(v) || v.proxyActive || v.kind !== 'sing-box' ||
+    !info.data?.available || !!t?.warning.code || status.data !== enabled || wrongCore || !enabled && !approved
   return <section className="panel block">
-    <div className="heading"><h2><Globe />地理文件</h2>
-      <button disabled={model.stale || !free || list.loading} onClick={list.refresh}>复查清单</button></div>
-    {list.result?.requestId !== receipt?.requestId && <Notice issue={list.issue} />}
-    {!list.data ? <p>{list.loading ? '正在读取清单…' : '清单待核对。'}</p> :
-      <ol>{[...files].map(name => {
-        const file = list.data?.find(item => item.name === name)
-        return <li key={name} className="heading"><strong>{name}</strong>
-          <span className="small">{!file ? '未知' : !file.present ? '缺失' :
-            '已存在 · ' + bytes(file.sizeBytes) + ' · 更新于 ' + seconds(file.updatedAtSec)}</span></li>
-      })}</ol>}
+    <h2><ShieldCheck aria-hidden />TUN</h2>
+    <strong role="status">{pending ? '等待清理' : enabled ? '已启用' : info.loading ? '正在检查 TUN…' :
+      !t || info.error && !t.warning.code ? '状态待核对' : '未启用'}</strong>
+    <Notice code={info.error || status.error || t?.warning.code} />
+    {t && <Facts rows={[['版本审批', yesNo(t.approved)], ['管理员权限', yesNo(t.elevated)], ['资源就绪', yesNo(t.resourcesReady)]]} />}
+    {wrongCore ? <p>Xray 不支持 TUN，请先切换到兼容的 sing-box。</p> :
+      !enabled && !t?.approved && <p>缺少 TUN 审批或运行证据，当前无法启用。</p>}
+    {v.proxyActive && <p>请先恢复系统代理。</p>}
+    {pending && <p>请先在首页停止内核，确认已退出后再清理自有网卡、路由和 DNS。</p>}
     <div className="row">
-      <button disabled={locked} onClick={() => ask(true)}>仅补缺失</button>
-      <button disabled={locked} onClick={() => ask(false)}>全部更新</button>
-      {gate.exclusive === 'geo' && <span role="status">正在等待下载结果…</span>}
+      <button disabled={disabled} onClick={() => preview((a, r) => a.PreviewTun(r, !enabled))}>{enabled ? '预览关闭 TUN' : '预览启用 TUN'}</button>
+      <button disabled={m.blocked || !pending} onClick={() => confirm(true)}>清理 TUN</button>
     </div>
-    {receipt && <Downloads result={receipt} />}
-    {confirm !== undefined && <Confirm title={confirm ? '补齐缺失的地理文件' : '更新全部地理文件'} action="确认下载"
-      cancel={() => ask(undefined)} disabled={locked} accept={() => update(confirm)}>
-      <p>上游将访问下载源，{confirm ? '仅下载缺失文件。' : '重新下载并更新 geoip.dat 和 geosite.dat。'}</p>
+    {plan && <Confirm opener={opener} title={plan.enable ? '确认启用 TUN' : '确认关闭 TUN'} action={plan.enable ? '确认启用' : '确认关闭'}
+      cancel={clear} disabled={disabled || plan.enable === enabled || plan.runningRevision !== v.runningRevision ||
+        plan.kind !== v.kind || plan.version !== v.version}
+      accept={() => accept(id => m.run('切换 TUN', (a, r) => a.SetTun(r, id), '切换已提交，请核对 TUN 状态。'))}>
+      <strong>{core(plan.kind)} {version(plan.version)} · 运行修订 {plan.runningRevision}</strong>
+      <p>本次确认仅使用一次，重启会中断连接，可能短暂直连。{plan.enable ?
+        '需要管理员权限。IPv4、IPv6 和 DNS 将经隧道处理，不提供断网保护。失败清理后最多恢复一次本地入口。' :
+        '将核验并清理自有网卡、路由和 DNS，再恢复本地入口。清理未确认时保持停止。'}</p>
+    </Confirm>}
+    {clean && <Confirm title="确认清理 TUN" action="确认清理" cancel={() => confirm(false)} disabled={m.blocked || !pending}
+      accept={() => { confirm(false); void m.run('清理 TUN', (a, r) => a.CleanupTun(r), '清理已提交，请核对残留状态。', { recover: true }) }}>
+      <p>仅核验并清理本应用遗留的网络资源，可能改变当前网络路径。</p>
     </Confirm>}
   </section>
 }
 
-export function Settings({ model, preferences, access, backup }: {
-  model: Controller; preferences: ReactNode; access: ReactNode; backup: () => void
-}) {
-  const ready = model.online && model.view ? { ...model, view: model.view } : undefined
+function Login({ m }: { m: Model }) {
+  const state = useQuery(m, (a, r) => a.AutostartStatus(r), { platform: true })
+  const conflict = state.error === 'external_change' || !!state.data && state.data.present !== state.data.enabled
+  const enabled = !!state.data?.enabled
+  return <section className="panel block">
+    <div className="heading"><h2><Power aria-hidden />登录启动</h2>
+      <button role="switch" aria-label="登录时启动界面" aria-checked={enabled} className="login-switch"
+        disabled={m.disabled || !state.data || conflict}
+        onClick={() => m.run('登录启动', (a, r) => a.SetAutostart(r, !enabled), '请核对登录项回读状态。')}>
+        <i />{conflict ? '存在冲突' : !state.data ? '待核对' : enabled ? '已开启' : '已关闭'}</button></div>
+    <Notice code={state.error} />
+    {conflict && <strong role="alert">登录项被外部改写，请在系统设置中核对。</strong>}
+    <p>仅为当前用户登记启动界面，不自动启动内核、接管代理或启用 TUN。</p>
+  </section>
+}
+
+export function Settings({ m }: { m: Model }) {
+  const settings = useQuery(m, (a, r) => a.Settings(r))
   return <>
-    <section className="panel block">
-      <div className="heading"><h2>界面偏好</h2>{preferences}</div>
-      <p>外观仅在本窗口生效。关窗时会先检查代理恢复，再停止自有进程并退出。</p>
+    <div className="managed-grid"><Proxy m={m} /><Tun m={m} /></div>
+    <section className="panel block"><h2><Settings2 aria-hidden />托管设置</h2>
+      {settings.loading && <p>正在读取设置…</p>}
+      <Notice code={settings.error} />
+      {settings.data && <Preferences m={m} saved={settings.data} />}
     </section>
-    <Login model={model} />
-    {ready ? <><CoreSettings model={ready} /><Geo model={ready} /></>
-      : <section className="panel block"><h2>内核设置与地理文件</h2><p>核心就绪后可查看设置和文件清单。</p></section>}
-    {access}
-    <section className="panel block">
-      <div className="heading"><h2>备份与恢复</h2><button onClick={backup}>管理备份</button></div>
-      <p>选择要保存的部分，或先检查可信的本地归档再决定替换范围。</p>
-    </section>
+    <Login m={m} />
   </>
 }

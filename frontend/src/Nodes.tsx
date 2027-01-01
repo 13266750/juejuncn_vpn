@@ -1,188 +1,120 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Cable, Check, ListFilter, Unplug } from 'lucide-react'
-import { Landscape } from './Landscape'
-import type { Node, Page, Profile, Result } from './business'
-import { groupName, Latency, nodeLabel, Notice, profileName, route, seconds, Speeds } from './common'
-import type { Ready } from './useBusiness'
+import { useState, type FormEvent } from 'react'
+import { Files, ListTree } from 'lucide-react'
+import { compatible, core, kinds, localName, privateInput, protocol, type Go, type GroupView, type NodeView, type ProfileView } from './managed'
+import { Confirm, Facts, Notice } from './common'
+import { useQuery, type Model } from './useManaged'
+import { candidateNote, formatLock, ImportPanel } from './ImportPanel'
+import { Groups, Subscriptions } from './Groups'
 
-type Intent = { label: string; target: number | null; restart: boolean }
-type Receipt = Intent & { reply: Result<Node> }
-const protection: Record<string, string> = { off: '未启用', arming: '准备中', armed: '已启用', failed: '未生效' }
-export function useConnection(model: Ready) {
-  const { session, view, writable, reconcile } = model
-  const [selected, select] = useState<number>()
-  const [pending, setPending] = useState<Intent>()
-  const [receipt, setReceipt] = useState<Receipt>()
-  const lock = useRef(false)
-  const chosen = view.profiles?.find(p => p.id === selected)
-  useEffect(() => {
-    if (view.profiles && !chosen) select(undefined)
-  }, [view.profiles, chosen])
+export function Catalog({ m, groups, go }: { m: Model; groups: boolean; go: Go }) {
+  const list = useQuery(m, (a, r) => a.Profiles(r))
+  const [selected, select] = useState('')
+  const profiles = list.data ?? []
+  const profile = profiles.find(p => p.id === selected) ?? profiles.find(p => p.selected) ?? profiles[0]
+  return <>
+    <section className="panel block">
+      <div className="heading"><h2><Files aria-hidden />本地配置集</h2>
+        <button className="link" onClick={() => go(groups ? 'profiles' : 'groups')}>{groups ? '前往配置导入' : '管理订阅与分组'}</button></div>
+      <Notice code={list.error} />
+      {list.loading ? <p>正在读取配置…</p> : !list.error && !profiles.length && <p>暂无配置，请先粘贴正文导入。</p>}
+      {profile && <label className="field">查看配置<select value={profiles.indexOf(profile)}
+        onChange={e => select(profiles[Number(e.target.value)]!.id)}>
+        {profiles.map((p, i) => <option key={p.id} value={i}>{localName(p.label, '配置')} · {p.nodes} 个节点 · {p.sourceIds?.length ? '订阅' : '一次性'}
+          {p.selected ? ' · 当前候选' : ''}</option>)}
+      </select></label>}
+      <p>配置、节点和分组仅显示本地编号。保存候选不会改变当前连接，需在首页预览并确认。</p>
+      {m.view.pending && <div><button className="link" onClick={() => go('home')}>前往首页核对候选</button></div>}
+    </section>
+    {groups ? <Subscriptions m={m} profile={profile} /> : !list.error && !list.loading && <ImportPanel m={m} profiles={profiles} />}
+    {profile && <Detail key={profile.id} m={m} profile={profile} editing={groups} />}
+  </>
+}
 
-  async function perform(intent: Intent) {
-    if (!writable || lock.current) return
-    lock.current = true
-    setPending(intent)
-    setReceipt(undefined)
-    const { target, restart } = intent
-    const reply = await session.mutate('node', (g, q) => target === null
-      ? session.api.Disconnect(g, q) : session.api.Connect(g, q, target, restart), false)
-    if (reply) {
-      setReceipt({ ...intent, reply })
-      reconcile({ node: reply.data }, reply.requestId)
-    }
-    lock.current = false
-    setPending(undefined)
+function Detail({ m, profile, editing }: { m: Model; profile: ProfileView; editing: boolean }) {
+  const detail = useQuery(m, (a, r) => a.Profile(r, profile.id))
+  const nodes = useQuery(m, (a, r) => a.Nodes(r, profile.id))
+  const groups = useQuery(m, (a, r) => a.Groups(r, profile.id))
+  const error = detail.error || nodes.error || groups.error
+  if (error) return <Notice code={error} />
+  if (detail.loading || nodes.loading || groups.loading) return <p role="status">正在读取配置详情…</p>
+  if (!detail.data || detail.data.id !== profile.id) return <Notice code="invalid_response" />
+  return <>
+    {!editing && <ProfileEditor m={m} p={detail.data} />}
+    <GroupChoices m={m} profile={detail.data} nodes={nodes.data ?? []} groups={groups.data ?? []} />
+    {editing ? <Groups m={m} profile={detail.data} nodes={nodes.data ?? []} groups={groups.data ?? []} />
+      : <NodeList nodes={nodes.data ?? []} />}
+  </>
+}
+
+function ProfileEditor({ m, p }: { m: Model; p: ProfileView }) {
+  const [remove, confirm] = useState(false)
+  const name = localName(p.label, '配置')
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    const alias = String(form.get('alias') ?? '').trim()
+    const pref = String(form.get('preference'))
+    e.currentTarget.reset()
+    void m.run('保存配置', (a, r) => a.SaveProfile(r, p.id, alias, pref), '已保存配置偏好。')
   }
-  return { selected: chosen?.id, select, chosen, pending, perform, receipt }
-}
-type Connection = ReturnType<typeof useConnection>
-
-function Outcome({ receipt }: { receipt: Receipt }) {
-  const { target, label, restart, reply: { data, issue } } = receipt
-  const matched = !issue.code && data && (target === null
-    ? data.state === 'idle' && !data.running
-    : data.state === 'running' && data.running && data.hasProfile && data.profileId === target && (!restart || !data.restartNeeded))
-  return <div className="stack">
-    <Notice issue={issue} />
-    <p role="status" className={matched ? 'ok' : ''}>
-      {label}{matched ? '已确认' : '尚未确认'}{target !== null && ' · 目标 #' + target}
-      {data?.state ? ' · 操作回读 ' + nodeLabel(data) : ' · 暂无可靠回读'}
-    </p>
-  </div>
-}
-
-type Controls = { model: Ready; connection: Connection }
-function NodeActions({ model, connection }: Controls) {
-  const { view: { node }, writable } = model
-  const { chosen, pending, receipt, perform } = connection
-  const moving = node.state === 'connecting' || node.state === 'stopping'
-  const locked = !writable || !!pending || moving
-  const same = node.running && node.hasProfile && node.profileId === chosen?.id
-  const label = same ? '重启当前节点' : node.running ? '切换节点' : '连接'
-  return <div className="stack">
-    <div className="row">
-      <button className="primary" disabled={locked || !chosen || node.killSwitch === 'failed'}
-        onClick={() => chosen && perform({ label, target: chosen.id, restart: same })}><Cable aria-hidden />{label}</button>
-      <button disabled={locked || !node.running}
-        onClick={() => perform({ label: '断开', target: null, restart: false })}><Unplug aria-hidden />断开</button>
-      <span className="small">{chosen ? '已选中 ' + chosen.name + ' · #' + chosen.id : '请先选择节点'}</span>
-    </div>
-    {node.running && <p className="small">切换、重启或断开前会先恢复本应用接管的系统代理，期间可能直连。</p>}
-    {pending && <p role="status">正在{pending.label}{pending.target !== null && ' · 目标 #' + pending.target}，等待上游回读…</p>}
-    {receipt && <Outcome receipt={receipt} />}
-  </div>
+  return <section className="panel block">
+    <div className="heading"><h2>{name}</h2><span className="tag">{formatLock(p.formatLock)}</span></div>
+    <Facts rows={[['节点', p.nodes], ['分组', p.groups], ['规则', p.rules], ['修订', p.revision],
+      ['来源', p.sourceIds?.length ? p.sourceIds.length + ' 个订阅' : '一次性'], ['状态', p.selected ? '当前候选' : '未选择']]} />
+    <form onSubmit={save} className="stack" autoComplete="off">
+      <div className="fields"><label className="field">新名称（留空沿用）<input name="alias" maxLength={128} {...privateInput} /></label>
+        <label className="field">内核偏好<select name="preference" defaultValue={p.preference}>
+          <option value="auto">自动</option>{kinds.map(k => <option key={k} value={k}
+            disabled={p.formatLock !== 'auto' && p.formatLock !== k}>{core(k)}</option>)}</select></label></div>
+      <div className="row"><button disabled={m.disabled}>保存配置偏好</button>
+        <button type="button" className="primary" disabled={m.disabled || p.selected}
+          onClick={() => m.run('选择配置', (a, r) => a.SelectNode(r, p.id, '', ''), candidateNote)}>选择配置</button>
+        <button type="button" className="danger" disabled={m.disabled} onClick={() => confirm(true)}>删除配置</button></div>
+    </form>
+    {remove && <Confirm title="确认删除配置" action="确认删除" disabled={m.disabled} cancel={() => confirm(false)}
+      accept={() => { confirm(false); void m.run('删除配置', (a, r) => a.DeleteProfile(r, p.id), '已删除配置，来源需另行管理。') }}>
+      <p>将删除{name}及其节点和分组，订阅来源保留。若为当前候选，需重新选择配置。</p>
+    </Confirm>}
+  </section>
 }
 
-type HomeProps = Controls & {
-  go: (next: Page) => void
-  openImport: (single: boolean) => void
-  controls: ReactNode
-  access: ReactNode
-}
-export function Dashboard({ model, connection, go, openImport, controls, access }: HomeProps) {
-  const { node, profiles, groups } = model.view
-  const running = node.running && node.hasProfile && node.state === 'running'
-  const name = node.hasProfile ? profileName(profiles, node.profileId) : '暂无当前节点'
-  const group = node.hasProfile && groups?.find(g => g.id === node.groupId)
-  return <>
-    <section className="hero panel">
-      <Landscape />
-      <div className="hero-body stack">
-        <div className="badges"><span className="badge" data-tone={running && !model.stale ? '可操作' : ''}>
-          <i />{nodeLabel(node)}</span>{node.hasProfile && <span className="small">{groupName(groups, node.groupId)}</span>}</div>
-        <h2>{name}</h2>
-        {profiles === null ? <p>配置列表待核对。</p> : !profiles.length ?
-          <div className="stack"><p>还没有配置。可保存订阅持续更新，或只导入一次。</p>
-            <div className="row"><button className="primary" onClick={() => openImport(false)}>添加订阅</button>
-              <button onClick={() => openImport(true)}>一次性导入</button></div></div>
-          : <label className="field">目标节点<select value={connection.selected ?? ''}
-            onChange={e => connection.select(e.target.value === '' ? undefined : Number(e.target.value))}>
-            <option value="">选择配置</option>
-            {profiles.map(p => <option key={p.id} value={p.id}>{p.name} · #{p.id}</option>)}
-          </select></label>}
-        <NodeActions model={model} connection={connection} />
-        <div className="row"><button className="link" onClick={() => go('profiles')}>查看配置<ArrowRight /></button>
-          <button className="link" onClick={() => go('diagnostics')}>查看诊断<ArrowRight /></button></div>
-      </div>
-    </section>
-    {access}
-    <Speeds model={model} />
-    <section className="panel block">
-      <div className="heading"><h2>上游运行信息</h2><span className="small">运行标记 · {node.running ? '是' : '否'}</span></div>
-      <dl className="facts-grid">
-        <div><dt>当前路由</dt><dd>{route(node.routeId)}</dd></div>
-        <div><dt>组路由绑定</dt><dd>{group ? route(group.routeId) : '待确认'}</dd></div>
-        <div><dt>断网保护</dt><dd>{protection[node.killSwitch] ?? '待确认'}</dd></div>
-        <div><dt>上游 TUN</dt><dd>{node.tun ? '启用' : '关闭'}</dd></div>
-        <div><dt>上游系统代理</dt><dd>{node.systemProxy ? '启用' : '关闭'}</dd></div>
-        <div><dt>需要重启节点</dt><dd>{node.restartNeeded ? '是' : '否'}</dd></div>
-      </dl>
-      <p className="note">模式仅反映上游所见，系统网络设置未在此检查。使用本地入口的应用需单独配置代理。</p>
-      <div className="heading"><span className="small">实例控制会影响整个核心进程。</span>{controls}</div>
-    </section>
-  </>
+export type GroupProps = { m: Model; profile: ProfileView; nodes: NodeView[]; groups: GroupView[] }
+function GroupChoices({ m, profile, nodes, groups }: GroupProps) {
+  const byId = new Map(nodes.map(n => [n.id, n]))
+  return <section className="panel block">
+    <h2><ListTree aria-hidden />分组与节点选择</h2>
+    {!groups.length && <p>暂无静态分组。可在订阅与分组页创建分组，节点须从组内选择。</p>}
+    {groups.map(g => {
+      const members = g.members ?? []
+      const invalid = members.some(id => !byId.has(id)) || !members.includes(g.selected)
+      return <form key={g.id} className="stack inset" onSubmit={e => {
+        e.preventDefault()
+        const node = members[Number(new FormData(e.currentTarget).get('member'))]
+        if (node && byId.has(node)) void m.run('选择节点', (a, r) => a.SelectNode(r, profile.id, g.id, node), candidateNote)
+      }}>
+        {invalid && <div role="alert">存在失效引用，请在订阅与分组中修正。</div>}
+        <label className="field">{localName(g.label, '分组')} · 单选成员<select name="member" defaultValue={members.indexOf(g.selected)}>
+          {members.map((id, index) => {
+            const n = byId.get(id)
+            return <option key={id} value={index} disabled={!n}>{n ? localName(n.label, '节点') + ' · ' + protocol(n.protocol) + ' · ' +
+              compatible(n.engines) + (g.selected === id ? ' · 已保存' : '') : '引用失效'}</option>
+          })}</select></label>
+        <div><button disabled={m.disabled || invalid}>选择节点</button></div>
+      </form>
+    })}
+  </section>
 }
 
-export const initialFilters = { group: '', search: '', kind: '', latency: '', sort: false }
-type Filters = typeof initialFilters
-type ProfilesProps = Controls & { filters: Filters; change: (next: Filters) => void; openGroups: () => void }
-
-function matches(p: Profile, f: Filters, grouped: Set<number> | null) {
-  return (!f.group || (f.group === 'ungrouped' ? p.groupId < 0 || grouped && !grouped.has(p.groupId) : p.groupId === Number(f.group))) &&
-    (!f.kind || p.type === f.kind) && (!f.latency || p.latencyState === f.latency) &&
-    p.name.toLocaleLowerCase().includes(f.search.trim().toLocaleLowerCase())
-}
-
-export function Profiles({ model, connection, filters, change, openGroups }: ProfilesProps) {
-  const { profiles, groups, node } = model.view
-  const grouped = groups && new Set(groups.map(g => g.id))
-  const rows = profiles?.filter(p => matches(p, filters, grouped))
-  const kinds = new Set(profiles?.map(p => p.type))
-  if (filters.kind) kinds.add(filters.kind)
-  const order = (p: Profile) => p.latencyState === 'measured' ? p.latencyMs : Infinity
-  if (filters.sort) rows?.sort((a, b) => order(a) - order(b))
-  return <>
-    <section className="panel block">
-      <div className="heading"><h2><ListFilter />筛选配置</h2>
-        <button className="link" onClick={() => change(initialFilters)}>清除条件</button></div>
-      <div className="fields">
-        <label className="field">分组<select value={filters.group} onChange={e => change({ ...filters, group: e.target.value })}>
-          <option value="">全部分组</option><option value="ungrouped">未分组</option>
-          {filters.group && filters.group !== 'ungrouped' && !grouped?.has(Number(filters.group)) &&
-            <option value={filters.group}>组 #{filters.group} · 待核对</option>}
-          {groups?.map(g => <option value={g.id} key={g.id}>{g.name} · #{g.id}</option>)}
-        </select></label>
-        <label className="field">搜索名称<input type="search" autoComplete="off" value={filters.search}
-          onChange={e => change({ ...filters, search: e.target.value })} /></label>
-        <label className="field">类型<select value={filters.kind} onChange={e => change({ ...filters, kind: e.target.value })}>
-          <option value="">全部类型</option>{[...kinds].map(t => <option key={t}>{t}</option>)}
-        </select></label>
-        <label className="field">延迟<select value={filters.latency} onChange={e => change({ ...filters, latency: e.target.value })}>
-          <option value="">全部状态</option><option value="measured">已测</option><option value="untested">未测试</option>
-          <option value="failed">测试失败</option><option value="request_failed">请求失败</option><option value="unavailable">不可用</option>
-        </select></label>
-      </div>
-      <div className="heading"><label className="choice"><input type="checkbox" checked={filters.sort}
-        onChange={e => change({ ...filters, sort: e.target.checked })} />低延迟优先</label>
-        <span className="small">{rows ? rows.length + ' 个节点' : '配置待核对'} · {nodeLabel(node)}</span></div>
-      <NodeActions model={model} connection={connection} />
-    </section>
-    <section className="panel block">
-      <div className="heading"><h2>节点列表</h2><button className="link" onClick={openGroups}>管理分组<ArrowRight /></button></div>
-      {!rows ? <p>尚未取得配置列表。</p> : !rows.length ? <p>{profiles?.length ? '没有符合条件的配置。' : '还没有配置，请添加订阅或导入。'}</p> :
-        <div className="node-list">{rows.map(p => {
-          const chosen = connection.selected === p.id
-          const running = node.hasProfile && node.running && node.profileId === p.id
-          return <button key={p.id} className="node-row" aria-pressed={chosen} onClick={() => connection.select(p.id)}>
-            <span><strong>{p.name}</strong><span className="small">#{p.id} · {p.type} · {groupName(groups, p.groupId)}</span></span>
-            <span className="marks">{chosen && <span className="tag"><Check />已选中</span>}
-              {running && <span className="tag">运行中</span>}</span>
-            <span><Latency item={p} /><span className="small">测试时间 · {seconds(p.latencyAtSec)}</span>
-              {(p.downloadBitsPerSec > 0 || p.uploadBitsPerSec > 0) &&
-                <span className="small">历史测速 ↑ {p.uploadBitsPerSec} ↓ {p.downloadBitsPerSec} bit/s</span>}</span>
-          </button>
-        })}</div>}
-    </section>
-  </>
+function NodeList({ nodes }: { nodes: NodeView[] }) {
+  const [filter, search] = useState('')
+  const [limit, more] = useState(60)
+  const items = nodes.filter(n => (localName(n.label, '节点') + ' ' + protocol(n.protocol)).includes(filter.trim().toLowerCase()))
+  return <section className="panel block"><h2>节点与兼容性</h2>
+    <p>当前仅能查看和选择已有节点，手动新增与编辑节点暂不可用。实际运行能力以计划预览为准。</p>
+    <label className="field">搜索编号或协议<input type="search" value={filter} {...privateInput} onChange={e => search(e.target.value)} /></label>
+    {!items.length ? <p>没有匹配的节点。</p> : <ol>{items.slice(0, limit).map(n => <li key={n.id} className="heading">
+      <strong>{localName(n.label, '节点')}</strong><span>{protocol(n.protocol)}</span><span className="tag">{compatible(n.engines)}</span>
+    </li>)}</ol>}
+    {items.length > limit && <button onClick={() => more(limit + 60)}>显示更多节点</button>}
+  </section>
 }

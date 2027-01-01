@@ -1,108 +1,84 @@
 import { fireEvent, screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { archiveFixture, openBackup } from './archiveFixtures'
-import { button, change, click, fill, fixture, mount, problem, reply, sample, setup, tick } from './fixtures'
+import { expect, it } from 'vitest'
+import { button, click, fill, fixture, mount, setup } from './fixtures'
+// @ts-expect-error The WebView project intentionally doesn't include Node types.
+import { readFileSync } from 'node:fs'
 
 setup()
+it('十一项导航切换焦点，输入控件都有可访问名称', async () => {
+  const f = fixture()
+  await mount(f)
+  for (const theme of ['light', 'dark', 'system']) {
+    fill('外观', theme)
+    expect(document.querySelector('.shell')?.getAttribute('data-theme')).toBe(theme)
+  }
+  const nav = within(screen.getByRole('navigation', { name: '主导航' })).getAllByRole('button')
+  expect(nav).toHaveLength(11)
+  for (const item of nav) {
+    await click(item.textContent!)
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+    expect(item.getAttribute('aria-current')).toBe('page')
+    for (const input of document.querySelectorAll<HTMLInputElement>('input, textarea, select')) {
+      expect(input.labels?.length || input.getAttribute('aria-label')).toBeTruthy()
+    }
+  }
+})
 
-function checkDialog(name: string) {
-  const dialog = screen.getByRole('dialog', { name })
-  expect(dialog.getAttribute('aria-modal')).toBe('true')
-  expect(document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent).toBeTruthy()
-  const [back, action] = within(dialog).getAllByRole('button')
-  expect(back?.textContent).toBe('取消')
+it('确认框聚焦取消，支持 Escape、Tab 和返回原按钮', async () => {
+  const f = fixture()
+  await mount(f, '配置')
+  const trigger = button('删除配置')
+  trigger.focus()
+  await click('删除配置')
+  const dialog = screen.getByRole('dialog', { name: '确认删除配置' })
+  const [back, confirm] = within(dialog).getAllByRole('button')
   expect(document.activeElement).toBe(back)
-  if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
+  expect(dialog.getAttribute('aria-modal')).toBe('true')
+  expect(document.getElementById(dialog.getAttribute('aria-describedby')!)?.textContent).toContain('删除')
+  if (!HTMLDialogElement.prototype.showModal) {
     fireEvent.keyDown(back!, { key: 'Tab', shiftKey: true })
-    expect(document.activeElement).toBe(action)
-    fireEvent.keyDown(action!, { key: 'Tab' })
+    expect(document.activeElement).toBe(confirm)
+    fireEvent.keyDown(confirm!, { key: 'Tab' })
     expect(document.activeElement).toBe(back)
     fireEvent.keyDown(back!, { key: 'Escape', isComposing: true })
     expect(dialog.isConnected).toBe(true)
     fireEvent.keyDown(back!, { key: 'Escape' })
-  } else {
-    // Native WebViews send cancel on Escape. DOM tests cannot drive the OS.
-    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  } else fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  expect(document.activeElement).toBe(trigger)
+  expect(f.api.DeleteProfile).not.toHaveBeenCalled()
+})
+
+it('异步导入预览恢复到请求发起时的触发按钮', async () => {
+  const f = fixture()
+  await mount(f, '配置')
+  fill('配置名称', '演示')
+  fill('配置正文', 'offline-content')
+  const trigger = button('预览导入')
+  trigger.focus()
+  f.api.PreviewImport.mockImplementation(async r => {
+    trigger.blur()
+    return { generation: r.generation, requestId: r.requestId, data: f.imported, issue: f.view.problem }
+  })
+  await click('预览导入')
+  expect(document.activeElement).toBe(button('取消'))
+  await click('取消')
+  expect(document.activeElement).toBe(trigger)
+  expect(f.api.CommitImport).not.toHaveBeenCalled()
+})
+
+it.each(['路由', '测试', '连接与流量', '日志', '诊断', '备份与恢复'])('%s 只显示迁移说明', async page => {
+  const f = fixture()
+  await mount(f, page)
+  expect(screen.getByText('迁移中，暂不可用')).toBeTruthy()
+  for (const [name, fn] of Object.entries(f.api)) {
+    if (!['GetSnapshot', 'Profiles', 'CoreList', 'Nodes'].includes(name)) expect(fn).not.toHaveBeenCalled()
   }
-  expect(screen.queryByRole('dialog')).toBeNull()
-}
+})
 
-describe('键盘、名称与状态播报', () => {
-  it('确认备份时聚焦取消，撤回后返回原按钮，不创建文件', async () => {
-    const f = archiveFixture()
-    await openBackup(f)
-    fireEvent.click(screen.getByLabelText('备份 分组与配置'))
-    const trigger = button('保存备份')
-    trigger.focus()
-    await click('保存备份')
-    checkDialog('确认备份范围')
-    expect(document.activeElement).toBe(trigger)
-    expect(f.api.CreateBackup).not.toHaveBeenCalled()
-  })
-
-  it('删除确认复用取消路径，预览后撤回不会提交第二次', async () => {
-    const f = fixture()
-    f.api.DeleteGroup.mockImplementation(async (g, q) => reply(g, q, change({ impact: {
-      generation: g, deleteGroup: true, groupId: 0, profileIds: [0], routeId: -1, importRoute: false,
-      runningId: -1, stopsRunning: false, mayAffectRoutes: false,
-    } }), problem('confirmation_required')))
-    await mount(f)
-    await click('订阅与分组')
-    const trigger = button('删除 示例普通组')
-    trigger.focus()
-    await click('删除 示例普通组')
-    checkDialog('确认删除组及其配置')
-    expect(document.activeElement).toBe(trigger)
-    expect(f.api.DeleteGroup).toHaveBeenCalledTimes(1)
-  })
-
-  it('原生 cancel 事件撤回保留记录退出，焦点回到触发按钮', async () => {
-    const f = fixture()
-    f.desktop.proxyWarning = { ...problem('restore_failed'), confirmExit: true }
-    await mount(f)
-    const trigger = button('保留记录并退出')
-    trigger.focus()
-    await click('保留记录并退出')
-    const dialog = screen.getByRole('dialog', { name: '代理尚未恢复' })
-    const cancellation = new Event('cancel', { cancelable: true })
-    fireEvent(dialog, cancellation)
-    expect(cancellation.defaultPrevented).toBe(true)
-    expect(dialog.isConnected).toBe(false)
-    expect(document.activeElement).toBe(trigger)
-    expect(f.api.ProxyConfirmExit).not.toHaveBeenCalled()
-    expect(f.api.Exit).not.toHaveBeenCalled()
-  })
-
-  it('切页焦点、控件名称、三种外观、中文搜索和速率所在区域', async () => {
-    const f = archiveFixture()
-    f.business.sample = sample()
-    await mount(f)
-    for (const theme of ['dark', 'light', 'system']) {
-      fill('外观', theme)
-      expect(document.querySelector('.shell')?.getAttribute('data-theme')).toBe(theme)
-    }
-    const nav = within(screen.getByRole('navigation', { name: '主导航' }))
-    const links = nav.getAllByRole('button')
-    expect(links).toHaveLength(11)
-    for (const link of links) {
-      const name = link.textContent!
-      await click(name)
-      expect(link.getAttribute('aria-current')).toBe('page')
-      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
-      for (const input of document.querySelectorAll<HTMLInputElement>('input, select, textarea')) {
-        expect(input.labels?.length || input.getAttribute('aria-label')).toBeTruthy()
-      }
-      if (name === '配置') {
-        fill('搜索名称', '示例甲')
-        expect(button(/示例甲/)).toBeTruthy()
-        expect(screen.queryByRole('button', { name: /示例乙/ })).toBeNull()
-      }
-      if (name === '连接与流量') {
-        f.business.sample = sample({ atSec: 101 })
-        f.business.sample.live!.proxy = { upBytesPerSec: 77, downBytesPerSec: 0 }
-        await tick()
-        expect(screen.getByText('77 B/s').closest('[aria-live], [role="status"], [role="alert"]')).toBeNull()
-      }
-    }
-  })
+it('430px 单栏规则覆盖核心、接入、表单及确认框，保留窄屏导航横向滚动', () => {
+  const css = readFileSync('src/workspace.css', 'utf8')
+  expect(css).toMatch(/max-width: 820px[^@]+managed-grid, .columns .+grid-template-columns: minmax\(0, 1fr\)/)
+  expect(css).toMatch(/max-width: 480px[^@]+dialog .facts-grid, .pick-list .+minmax\(0, 1fr\)/)
+  expect(css).toMatch(/max-width: 480px[^@]+flex-basis: 100%/)
+  expect(css).toMatch(/max-width: 940px[^@]+nav .+overflow-x: auto/)
 })

@@ -1,144 +1,102 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { App } from './App'
-import type {
-  Business, BusinessSnapshot, Change, Group, Issue, Job, Logs, Node, Profile, ProxyState, Result, Sample, Snapshot, TunStatus,
-} from './business'
-import type { Desktop } from './useDesktop'
-import type { CoreAPI } from './useCores'
-import type { CoreSnapshot, CoreTransfer } from './business'
+import type { GroupView, ImportPreview, ManagedAPI, ManagedCoreSnapshot, ManagedIssue, ManagedProxyView, ManagedRequest,
+  ManagedResult, ManagedSettings, NodeView, ProfileView, ReleaseView, RuntimeView, SourceView, TransferView, TunView } from './managed'
 
-export const ok = problem('')
-export function problem(code: string, hint = '', retryable = false): Issue {
-  return { code, hint, status: 0, detail: '', retryable }
-}
-export function reply<T>(generation: string, requestId: number, data: T | null, issue = ok): Result<T> {
-  return { generation, requestId, data, issue }
+export const issue = (code = ''): ManagedIssue => ({ code, detail: '', status: 0, retryable: false, hint: '' })
+const ok = issue()
+export const expires = () => new Date(Date.now() + 60000).toISOString()
+export function reply<T>(r: Pick<ManagedRequest, 'generation' | 'requestId'>, data: T, code = ''): ManagedResult<NonNullable<T>> {
+  return { generation: r.generation, requestId: r.requestId, data: structuredClone(data ?? null), issue: issue(code) }
 }
 export function deferred<T>() {
   let resolve!: (v: T) => void
-  let reject!: () => void
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
   return { promise, resolve, reject }
 }
-export function waiting() {
-  const next = deferred<Result<Job>>()
-  const cancel = vi.fn(() => next.reject())
-  return Object.assign(next.promise, { cancel, resolve: next.resolve })
+export const running: Partial<RuntimeView> = {
+  phase: 'ready', kind: 'sing-box', version: '1.2.3', verified: true, host: '127.0.0.1', mode: 'manual',
+  http: 2080, socks: 2080, stale: false, runningRevision: 3, runningProfileId: 'p', runningNodes: ['n1'],
 }
-export function group(id: number, name: string, fields: Partial<Group> = {}): Group {
-  return { id, name, subscription: false, archived: false, profileCount: 1, updatedAtSec: 0,
-    routeId: -1, importRoute: false, ...fields }
-}
-export function node(fields: Partial<Node> = {}): Node {
-  return { state: 'idle', running: false, hasProfile: false, profileId: 0, groupId: 0, lastProfileId: 0,
-    routeId: -1, tun: false, systemProxy: false, killSwitch: 'off', restartNeeded: false, ...fields }
-}
-export function profile(id: number, name: string, fields: Partial<Profile> = {}): Profile {
-  return { id, name, groupId: 0, type: '示例类型', running: false, latencyMs: 0, latencyAtSec: 0,
-    latencyState: 'untested', downloadBitsPerSec: 0, uploadBitsPerSec: 0, ...fields }
-}
-export function change(fields: Partial<Change> = {}): Change {
-  return { created: false, readback: ok, ...fields }
-}
-export function job(id = 0, fields: Partial<Job> = {}): Job {
-  return { id, state: 'running', kind: 'latency', profileIds: [0], startedAtSec: 100, finishedAtSec: 0, ...fields }
-}
-export function sample(fields: Partial<Sample> = {}): Sample {
-  const zero = { upBytesPerSec: 0, downBytesPerSec: 0 }
-  return { stale: false, atSec: 100, live: { proxy: zero, direct: zero, sampledAtSec: 100 }, liveIssue: ok,
-    connections: null, connectionsIssue: ok, job: null, profiles: [], testIssue: ok, ...fields }
-}
-export function snapshot(fields: Partial<BusinessSnapshot> = {}): BusinessSnapshot {
-  return {
-    ready: true, stale: false, revision: 1,
-    changed: { status: 1, groups: 1, profiles: 1, tests: 1, routes: 1, routeDetail: 1, warp: 1, settings: 1 },
-    node: node(), groups: [group(0, '示例普通组'), group(1, '示例订阅组', { subscription: true })],
-    profiles: [profile(0, '示例甲'), profile(1, '示例乙', { groupId: 1 })], jobs: [],
-    sampling: false, sample: null, ...fields,
+export const approved = { verified: true, tun: false, observation: false }
+export const release: ReleaseView = { version: '1.2.4', tag: 'v1.2.4', size: '128', publishedAt: '2026-03-10',
+  capabilities: approved, blocked: ok }
+export function fixture(overrides: Partial<RuntimeView> = {}) {
+  const view: RuntimeView = {
+    generation: 'first', revision: 3, runningRevision: 0, lastGoodRevision: 0, phase: 'stopped', kind: '', version: '',
+    runningProfileId: '', runningNodes: null, candidate: { profileId: 'p', final: 'g', groups: [{ groupId: 'g', nodeId: 'n1' }] },
+    mode: '', host: '', http: 0, socks: 0, pending: false, verified: false, mixed: false, clashApi: false, stats: false,
+    tun: false, stale: true, closed: false, rolledBack: false, observing: false, proxyActive: false, operation: '', operationId: '',
+    problem: ok, recovery: ok, proxyWarning: ok, tunWarning: ok, rollback: ok, ...overrides,
   }
-}
-
-export function proxy(fields: Partial<ProxyState> = {}): ProxyState {
-  return { scope: 'wininet_default', serviceCount: 0, manual: false, hasBypass: false, preserveBypass: false,
-    reversible: false, active: false, pending: false, completed: 0, ...fields }
-}
-export function tun(fields: Partial<TunStatus> = {}): TunStatus {
-  return { node: node(), headless: true, core: true, capability: 'available', conflict: false, enableIssue: ok,
-    tunPrivilegeWarning: false, killSwitchPrivilegeWarning: false,
-    active: false, degraded: '', killSwitchCapable: false, killSwitchError: '', ...fields }
-}
-
-export function fixture(fields: Partial<BusinessSnapshot> = {}) {
-  const desktop: Snapshot = {
-    generation: 'example.epoch.0', discovery: 'found', phase: 'ready', candidates: [],
-    updatedAt: new Date().toISOString(), stale: false, processAlive: true, apiReachable: true,
-    coreAlive: true, nodeRunning: false, nodeState: 'idle', profileId: '', version: '', coreVersion: '',
-    headless: true, tunKnown: false, tunCapable: false, protectionCapable: false, tun: false,
-    tunPrivilegeWarning: false, killSwitchPrivilegeWarning: false,
-    systemProxy: false, protection: '', restartNeeded: false, degraded: '', port: 0,
-    problem: ok, notice: ok, diagnostics: [], pending: '', canStart: false, canChoose: false,
-    canStop: true, canRefresh: true, canCancel: false, canOperate: true,
+  const local: ManagedCoreSnapshot = { kind: 'sing-box', revision: 12, selected: '1.2.3',
+    installed: [{ version: '1.2.3', size: '100', installedAt: '2026-03-09', capabilities: approved }] }
+  const xray: ManagedCoreSnapshot = { kind: 'xray', revision: 1, selected: '', installed: null }
+  const transfer: TransferView = { jobId: '', kind: '', version: '', phase: 'idle', active: false, revision: 0,
+    doneBytes: '', totalBytes: '', issue: ok, warning: ok }
+  const profile: ProfileView = { id: 'p', label: '配置 1', formatLock: 'auto', preference: 'auto',
+    revision: 3, sourceIds: ['s'], selected: true, nodes: 2, groups: 1, rules: 0 }
+  const nodes: NodeView[] = [
+    { id: 'n1', label: '节点 1', protocol: 'vmess', engines: 3 },
+    { id: 'n2', label: '节点 2', protocol: 'hysteria2', engines: 1 },
+  ]
+  const group: GroupView = { id: 'g', label: '分组 1', selected: 'n1', members: ['n1', 'n2'] }
+  const sources: SourceView[] = [{ id: 's', label: '来源 1', kind: 'links', updated: '2026-06-09', profileIds: ['p'] }]
+  const delta = { added: 2, kept: 0, removed: 1, unsupported: 0, duplicates: 1, invalidReferences: 0 }
+  const imported: ImportPreview = { id: 'import', expiresAt: expires(), changes: [delta], profile, nodes, groups: [group] }
+  const settings: ManagedSettings = { http: 2080, socks: 2081, clashApi: 2090, stats: 2091, dns: 'system', logLevel: 'error', observe: false }
+  const proxy: ManagedProxyView = { scope: 'wininet_default', services: [], selected: [], active: false,
+    external: false, pending: false, hasBypass: false, host: '', port: 0, warning: ok }
+  const tun: TunView = { enabled: false, available: false, pending: false, approved: false, elevated: false, resourcesReady: false,
+    kind: view.kind, version: view.version, warning: issue('tun_unverified') }
+  const login = { present: false, enabled: false }
+  const done = async (r: ManagedRequest) => reply(r, true)
+  const unused = async () => { throw new Error('Unexpected binding') }
+  const api: ManagedAPI = {
+    GetSnapshot: async () => reply({ generation: view.generation, requestId: 0 }, view),
+    Start: async r => { Object.assign(view, running, { generation: 'started' }); return done(r) },
+    Stop: async r => { Object.assign(view, { phase: 'stopped', stale: true, generation: 'stopped' }); return done(r) },
+    Exit: done, Refresh: async r => reply(r, view), CancelWait: done, CancelPreview: done,
+    PreviewApply: async r => reply(r, { id: 'apply', revision: view.revision, expiresAt: expires(), kind: local.kind,
+      profileId: 'p', version: local.selected, compatible: 3, nodes: 1, rules: 0, http: 2080, socks: 2080, observe: false,
+      observation: ok, disconnect: view.phase === 'ready', impact: '' }),
+    ApplyPlan: done, CoreList: async (r, k) => reply(r, k === 'sing-box' ? local : xray),
+    CoreAvailable: async (r, kind) => reply(r, { kind, items: [release], truncated: false, expiresAt: expires() }),
+    CoreProgress: async r => reply(r, transfer),
+    CoreDownload: async (r, kind) => {
+      Object.assign(transfer, { jobId: 'job', kind, version: '1.2.4', active: true, phase: 'queued', totalBytes: '128' })
+      return reply(r, transfer)
+    },
+    CoreCancel: async r => { Object.assign(transfer, { active: false, phase: 'canceled' }); return reply(r, false, 'canceled') },
+    CoreSetActive: async (r, kind, version) => reply(r, { kind, version, revision: 13, warning: ok }),
+    Profiles: async r => reply(r, [profile]), Profile: async r => reply(r, profile),
+    Nodes: async r => reply(r, nodes), Groups: async r => reply(r, [group]), Sources: async r => reply(r, sources),
+    PreviewImport: async r => reply(r, imported), PreviewUpdate: async r => reply(r, { ...imported, id: 'update' }),
+    CommitImport: done, CommitUpdate: done, SaveGroup: done, SelectNode: done, SaveProfile: done, DeleteProfile: done, RemoveSource: done,
+    Settings: async r => reply(r, settings), SaveSettings: async (r, s) => { Object.assign(settings, s); return done(r) },
+    ProxyStatus: async r => reply(r, proxy),
+    ProxyPreview: async (r, services) => reply(r, { id: 'proxy', expiresAt: expires(), scope: proxy.scope,
+      host: view.host, port: view.http, services, hasBypass: false, impact: '' }),
+    ProxyTakeover: async r => { proxy.active = view.proxyActive = true; return done(r) },
+    ProxyRestore: async r => { proxy.active = view.proxyActive = false; return done(r) },
+    TunStatus: async r => reply(r, tun.enabled), InspectTun: async r => reply(r, tun, tun.warning.code),
+    PreviewTun: async (r, enable) => reply(r, { id: 'tun', enable, kind: view.kind, version: view.version, impact: '',
+      disconnect: true, runningRevision: view.runningRevision, expiresAt: expires() }),
+    SetTun: done, CleanupTun: done,
+    AutostartStatus: async r => reply(r, login), SetAutostart: async (r, enable) => {
+      login.present = login.enabled = enable
+      return reply(r, login)
+    },
+    Routes: unused, PreviewRoutes: unused, SaveRoutes: unused, PreviewTest: unused, StartTest: unused, Job: unused,
+    CancelJob: unused, SetSamplingVisible: unused, Traffic: unused, Connections: unused, GetLogs: unused, ClearLogs: unused,
+    Diagnostics: unused, ExportDiagnostics: unused, ApplyRestore: unused, RestoreChooseFile: unused, RestoreStatus: unused,
+    RestoreProgress: unused, RestoreCancel: unused, BackupPreview: unused, CreateBackup: unused,
   }
-  const business = snapshot(fields)
-  const cores: CoreSnapshot = { supported: true, activeVersion: '', activeValid: false, installed: [], issue: ok }
-  const transfer: CoreTransfer = { active: false, phase: 'idle', tag: '', version: '', doneBytes: 0, totalBytes: 0, issue: ok }
-  const logs: Logs = { visible: true, lines: [], dropped: 0, evicted: 0, more: false }
-  const command = () => vi.fn(async () => ok)
-  const api = {
-    GetSnapshot: vi.fn(async () => ({ ...desktop })), Start: command(), Stop: command(), Exit: command(),
-    Refresh: command(), CancelWait: command(), ChooseCandidate: command(), Rediscover: command(), SetInstallation: command(),
-    CoreList: vi.fn<CoreAPI['CoreList']>(async (g, q) => reply(g, q, structuredClone(cores), cores.issue)),
-    CoreAvailable: vi.fn<CoreAPI['CoreAvailable']>(async (g, q) => reply(g, q, [])),
-    CoreProgress: vi.fn<CoreAPI['CoreProgress']>(async (g, q) => reply(g, q, { ...transfer })),
-    CoreDownload: vi.fn<CoreAPI['CoreDownload']>(async (g, q, tag) =>
-      reply(g, q, { ...transfer, active: true, phase: 'preparing', tag })),
-    CoreCancel: vi.fn<CoreAPI['CoreCancel']>(async (g, q) => reply(g, q, { ...transfer })),
-    CoreSetActive: vi.fn<CoreAPI['CoreSetActive']>(),
-    GetBusinessSnapshot: vi.fn<Business['GetBusinessSnapshot']>(async (g, q) => reply(g, q, structuredClone(business))),
-    SetSamplingVisible: vi.fn<Business['SetSamplingVisible']>(async (g, q, visible) => {
-      business.sampling = visible
-      return reply(g, q, visible)
-    }),
-    SetLogsVisible: vi.fn<Business['SetLogsVisible']>(async (g, q, visible) => reply(g, q, visible)),
-    ClearLogs: vi.fn<Business['ClearLogs']>(async (g, q) => {
-      Object.assign(logs, { lines: [], dropped: 0, evicted: 0, more: false })
-      return reply(g, q, true)
-    }),
-    GetLogs: vi.fn<Business['GetLogs']>(async (g, q) => reply(g, q, structuredClone(logs))),
-    AddGroup: vi.fn<Business['AddGroup']>(), ImportProfiles: vi.fn<Business['ImportProfiles']>(),
-    UpdateGroup: vi.fn<Business['UpdateGroup']>(), UpdateGroups: vi.fn<Business['UpdateGroups']>(),
-    DeleteGroup: vi.fn<Business['DeleteGroup']>(), Connect: vi.fn<Business['Connect']>(), Disconnect: vi.fn<Business['Disconnect']>(),
-    Traffic: vi.fn<Business['Traffic']>(async (g, q) => reply(g, q, { fromSec: 1, toSec: 86401, items: [] })),
-    StartTest: vi.fn<Business['StartTest']>(), CancelJob: vi.fn<Business['CancelJob']>(),
-    WaitJob: vi.fn<Business['WaitJob']>(() => waiting()), Job: vi.fn<Business['Job']>(),
-    Routes: vi.fn<Business['Routes']>(async (g, q) => reply(g, q, [])),
-    RouteDetail: vi.fn<Business['RouteDetail']>(), SetRoute: vi.fn<Business['SetRoute']>(),
-    Settings: vi.fn<Business['Settings']>(async (g, q) => reply(g, q, [])),
-    SetSettings: vi.fn<Business['SetSettings']>(),
-    GeoAssets: vi.fn<Business['GeoAssets']>(async (g, q) => reply(g, q, [])),
-    UpdateGeoAssets: vi.fn<Business['UpdateGeoAssets']>(),
-    AutostartStatus: vi.fn<Business['AutostartStatus']>(async (g, q) => reply(g, q, { present: false, enabled: false })),
-    SetAutostart: vi.fn<Business['SetAutostart']>(),
-    ProxyStatus: vi.fn<Business['ProxyStatus']>(async (g, q) => reply(g, q, proxy())),
-    ProxyServices: vi.fn<Business['ProxyServices']>(async (g, q) => reply(g, q, [])),
-    ProxyPreview: vi.fn<Business['ProxyPreview']>(), ProxyPreviewServices: vi.fn<Business['ProxyPreviewServices']>(),
-    ProxyTakeover: vi.fn<Business['ProxyTakeover']>(), ProxyRestore: vi.fn<Business['ProxyRestore']>(),
-    ProxyConfirmExit: vi.fn<Business['ProxyConfirmExit']>(),
-    TunStatus: vi.fn<Business['TunStatus']>(async (g, q) => reply(g, q, tun({ node: structuredClone(business.node) }))),
-    SetTun: vi.fn<Business['SetTun']>(),
-    BackupParts: vi.fn<Business['BackupParts']>(async (g, q) => reply(g, q, [])),
-    CreateBackup: vi.fn<Business['CreateBackup']>(),
-    RestoreChooseFile: vi.fn<Business['RestoreChooseFile']>(),
-    RestoreProgress: vi.fn<Business['RestoreProgress']>(async (g, q) =>
-      reply(g, q, { state: '', restoreId: '', sizeBytes: 0, receivedBytes: 0 })),
-    RestoreStatus: vi.fn<Business['RestoreStatus']>(),
-    RestoreCancel: vi.fn<Business['RestoreCancel']>(),
-    ApplyRestore: vi.fn<Business['ApplyRestore']>(),
-  } satisfies Desktop & Business & CoreAPI
-  return { api, desktop, business, logs, cores, transfer }
+  for (const k of Object.keys(api) as (keyof ManagedAPI)[]) vi.spyOn(api, k)
+  return { api: vi.mocked(api), view, profile, nodes, group, sources, local, xray, transfer, imported, settings, proxy, tun, login }
 }
-
 export function setup() {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(async () => {
@@ -147,17 +105,17 @@ export function setup() {
     vi.useRealTimers()
   })
 }
-export async function mount({ api }: ReturnType<typeof fixture>) {
-  const ui = render(<App api={api} />)
+export async function mount(f: ReturnType<typeof fixture>, page?: string) {
+  const ui = render(<App api={f.api} />)
   await act(async () => {})
+  if (page) await click(page)
   return ui
 }
 export const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
-export const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-export const click = async (name: string | RegExp) => {
+export const fill = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+export async function click(name: string | RegExp) {
   await act(async () => { fireEvent.click(button(name)) })
 }
-export const tick = async (ms = 1000) => {
+export async function tick(ms = 2000) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 }
-export const visibility = () => act(async () => { fireEvent(document, new Event('visibilitychange')) })
