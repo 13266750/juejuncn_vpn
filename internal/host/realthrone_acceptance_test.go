@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,7 +15,6 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/business"
 	"github.com/13266750/juejuncn_vpn/internal/local"
 	"github.com/13266750/juejuncn_vpn/internal/sidecar"
-	"golang.org/x/sys/windows"
 )
 
 // Run only with a verified, disposable Windows portable copy. The configured
@@ -31,113 +29,16 @@ func TestRealThroneTunReadOnly(t *testing.T) {
 }
 
 func runRealThrone(t *testing.T, readOnly bool) {
-	exe := os.Getenv("THRONE_ACCEPTANCE_EXE")
-	if exe == "" {
-		t.Skip("THRONE_ACCEPTANCE_EXE is unset")
-	}
-	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
-	if err != nil {
-		t.Fatal("cannot check process privileges")
-	}
-	// Check effective membership and integrity directly. The UAC elevation
-	// flag alone does not identify the rights of a restricted process.
-	admin, err := windows.Token(0).IsMember(admins)
-	if err != nil || admin {
-		t.Fatal("requires a non-administrator")
-	}
-	groups, err := windows.GetCurrentProcessToken().GetTokenGroups()
-	if err != nil || !slices.ContainsFunc(groups.AllGroups(), func(group windows.SIDAndAttributes) bool {
-		return group.Attributes&windows.SE_GROUP_INTEGRITY != 0 && group.Sid.IsWellKnown(windows.WinMediumLabelSid)
-	}) {
-		t.Fatal("requires ordinary desktop integrity")
-	}
-	t.Logf("identity: adminMember=%t integrity=medium elevatedFlag=%t", admin, windows.GetCurrentProcessToken().IsElevated())
-	d := sidecar.Discover(exe, "")
-	if d.State != sidecar.Found || len(d.Candidates) != 1 || d.Candidates[0].Path != exe {
-		t.Fatalf("Discover: %s reason=%s, expected the explicit portable executable", d.State, d.Reason)
-	}
-	root := t.TempDir()
-	dirs := local.Dirs{UI: filepath.Join(root, "ui"), State: filepath.Join(root, "state"), Data: filepath.Join(root, "data")}
-	if dirs.Ensure() != nil {
-		t.Fatal("could not initialize private directories")
-	}
-	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR"} {
-		t.Setenv(key, dirs.UI)
-	}
-	lock, err := local.Acquire(dirs.State)
-	if err != nil {
-		t.Fatal("could not acquire isolated instance lock")
-	}
-	defer func() {
-		if lock.Close() != nil {
-			t.Error("instance lock release failed")
-		}
-	}()
-
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal("could not reserve a loopback port")
-	}
-	addr := listener.Addr().(*net.TCPAddr)
-	if listener.Close() != nil || addr.Port == sidecar.DefaultPort {
-		t.Fatal("could not allocate a non-default management port")
-	}
-	owner := sidecar.New(sidecar.Config{
-		Installation: d.Candidates[0], DataDir: dirs.Data, Port: uint16(addr.Port),
-		StartupTimeout: 60 * time.Second, ShutdownTimeout: 20 * time.Second,
-	})
-	defer func() {
-		stopErr := owner.Shutdown(context.Background())
-		v := owner.Snapshot()
-		l, err := net.Listen("tcp4", addr.String())
-		if err == nil {
-			l.Close()
-		}
-		t.Logf("Shutdown: phase=%s operation=%s alive=%t portReleased=%t", v.Phase, v.Diagnostic.Operation, v.ProcessAlive, err == nil)
-		if stopErr != nil || v.ProcessAlive || v.Phase != sidecar.Stopped || err != nil ||
-			v.Diagnostic.Operation != "shutdown" || v.Problem.Code != sidecar.OK {
-			t.Errorf("shutdown not confirmed: code=%s detail=%s", v.Problem.Code, v.Problem.Detail)
-		}
-	}()
-
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	err = owner.Start(ctx)
+	mode := throneOrdinary
+	if readOnly {
+		mode = throneReadOnly
+	}
+	f := startRealThrone(t, ctx, mode)
+	api, owner := f.api, f.owner
 	v := owner.Snapshot()
 	pre := v.Preflight
-	// The Windows 1.5.0 check can identify the bundled core by path only.
-	// Do not substitute the application version for missing version evidence.
-	t.Logf("Discover: %s; check: exit=%d passed=%d warnings=%d failures=%d instance=%s version=%s coreVersion=%q",
-		d.State, pre.Exit, pre.Passed, pre.Warnings, pre.Failures, pre.Instance, pre.Version, pre.CoreVersion)
-	t.Logf("Start: phase=%s version=%s health=%d ready=%t api=%s authenticated=%t coreAlive=%t headless=%t tunKnown=%t tun=%t killSwitch=%t",
-		v.Phase, v.Version, v.Health.Exit, v.Health.Ready, v.Health.API, v.APIReachable, v.CoreAlive, v.Capabilities.Headless,
-		v.Capabilities.TUNKnown, v.Capabilities.TUN, v.Capabilities.KillSwitch)
-	if err != nil || !v.CanOperate() || pre.Code != sidecar.OK || pre.Exit != 0 || pre.Failures != 0 || pre.Instance != "free" ||
-		v.Version != sidecar.ThroneVersion || pre.Version != v.Version || v.CoreVersion != pre.CoreVersion ||
-		!v.Health.Ready || v.Health.Exit != 0 || v.Health.API != "listening" || v.Degraded != "" {
-		t.Fatalf("readiness: operation=%s code=%s detail=%s preflight=%s health=%s", v.Diagnostic.Operation, v.Problem.Code, v.Problem.Detail, pre.Code, v.Health.Code)
-	}
-	// Use the host's generation, freshness and write gates without starting
-	// desktop or platform adapters. Only this owner holds the private lock.
-	host := &Service{supervisor: owner, epoch: 1}
-	generation := host.generation(v)
-	api, p := business.Open(owner, v.Generation, func() bool {
-		if readOnly {
-			return false
-		}
-		host.mu.Lock()
-		defer host.mu.Unlock()
-		return host.supervisor == owner && host.canWrite(generation, host.current())
-	})
-	requireRealThroneOK(t, "Open", p)
-	defer api.Close()
-	node, p := api.Status(ctx)
-	requireRealThroneOK(t, "Status", p)
-	t.Logf("Status: state=%s running=%t profile=%t tun=%t proxy=%t restartNeeded=%t",
-		node.State, node.Running, node.HasProfile, node.TUN, node.SystemProxy, node.RestartNeeded)
-	if node.Running || node.HasProfile || node.TUN || node.SystemProxy {
-		t.Fatal("unexpected activity in new data directory")
-	}
 	if readOnly {
 		t.Logf("Preflight: tunPrivilegeWarning=%t killSwitchPrivilegeWarning=%t",
 			pre.TUNPrivilegeWarning, pre.KillSwitchPrivilegeWarning)
@@ -202,15 +103,8 @@ func runRealThrone(t *testing.T, readOnly bool) {
 		realThroneSettings(t, ctx, api)
 	})
 	t.Run("BackupAndInspect", func(t *testing.T) {
-		realThroneArchive(t, ctx, api, owner, v.Generation, dirs.State)
+		realThroneArchive(t, ctx, f, true)
 	})
-}
-
-func requireRealThroneOK(t *testing.T, op string, p business.Issue) {
-	t.Helper()
-	if p.Code != sidecar.OK {
-		t.Fatalf("%s: code=%s detail=%s status=%d hint=%s", op, p.Code, p.Detail, p.Status, p.LocalHint())
-	}
 }
 
 func realThroneSettings(t *testing.T, ctx context.Context, api *business.Session) {
@@ -260,7 +154,7 @@ func realThroneSettings(t *testing.T, ctx context.Context, api *business.Session
 	set(next, "change test_concurrency")
 }
 
-func realThroneArchive(t *testing.T, ctx context.Context, api *business.Session, owner *sidecar.Supervisor, generation uint64, state string) {
+func realThroneArchive(t *testing.T, ctx context.Context, f *realThroneFixture, discard bool) business.RestoreInspection {
 	want := []string{"profiles", "routes"}
 	parts := business.BackupParts()
 	t.Logf("BackupParts: count=%d", len(parts))
@@ -269,7 +163,7 @@ func realThroneArchive(t *testing.T, ctx context.Context, api *business.Session,
 			t.Fatal("requested backup part missing from catalogue")
 		}
 	}
-	path := filepath.Join(state, "acceptance.thrbackup")
+	path := filepath.Join(f.state, "acceptance.thrbackup")
 	tmp, err := local.NewArchiveTemp(path)
 	if err != nil {
 		t.Fatal("cannot create private backup destination")
@@ -279,7 +173,7 @@ func realThroneArchive(t *testing.T, ctx context.Context, api *business.Session,
 			t.Error("temporary output cleanup failed")
 		}
 	}()
-	b, p := api.CreateBackup(ctx, tmp, want)
+	b, p := f.api.CreateBackup(ctx, tmp, want)
 	t.Logf("CreateBackup: verified=%t bytes=%d parts=%v cleanupOK=%t", b.Verified, b.SizeBytes, b.Parts, b.Cleanup.Code == sidecar.OK)
 	requireRealThroneOK(t, "CreateBackup", p)
 	if !b.Verified || !slices.Equal(b.Parts, want) || b.SizeBytes < 1 || b.SizeBytes > business.MaxRestoreBytes {
@@ -296,10 +190,11 @@ func realThroneArchive(t *testing.T, ctx context.Context, api *business.Session,
 			t.Error("local archive cleanup failed")
 		}
 	}()
-	inspectRealThroneBackup(t, ctx, api, owner, generation, path, b)
+	return inspectRealThroneBackup(t, ctx, f, path, b, discard)
 }
 
-func inspectRealThroneBackup(t *testing.T, ctx context.Context, api *business.Session, owner *sidecar.Supervisor, generation uint64, path string, b business.BackupResult) {
+func inspectRealThroneBackup(t *testing.T, ctx context.Context, f *realThroneFixture, path string, b business.BackupResult, discard bool) business.RestoreInspection {
+	api := f.api
 	file, err := local.OpenArchive(path)
 	if err != nil {
 		t.Fatal("cannot open private archive")
@@ -320,7 +215,7 @@ func inspectRealThroneBackup(t *testing.T, ctx context.Context, api *business.Se
 	view, issue := api.InspectRestore(check, file, n, sum)
 	id := view.RestoreID
 	t.Logf("InspectRestore: state=%s code=%s received=%d total=%d", view.State, issue.Code, view.ReceivedBytes, view.SizeBytes)
-	if id != "" {
+	if discard && id != "" {
 		defer func() {
 			out, p := api.CancelRestore(ctx, id)
 			t.Logf("CancelRestore: discarded=%t code=%s detail=%s status=%d readback=%s", out.Discarded, p.Code, p.Detail, p.Status, out.Readback.Code)
@@ -347,8 +242,8 @@ func inspectRealThroneBackup(t *testing.T, ctx context.Context, api *business.Se
 			case <-time.After(500 * time.Millisecond):
 			}
 		}
-		if time.Since(owner.Snapshot().UpdatedAt) >= 15*time.Second {
-			if owner.RefreshLease(check, generation) != nil {
+		if time.Since(f.owner.Snapshot().UpdatedAt) >= 15*time.Second {
+			if f.owner.RefreshLease(check, f.generation) != nil {
 				t.Fatal("inspection lease refresh failed")
 			}
 		}
@@ -370,6 +265,7 @@ func inspectRealThroneBackup(t *testing.T, ctx context.Context, api *business.Se
 	a := view.Archive
 	t.Logf("archive: platform=%s createdAt=%s parts=%v", a.Platform, a.CreatedAt, a.Parts)
 	if a.Platform != "winnt" || !slices.Equal(a.Parts, b.Parts) {
-		t.Error("archive metadata mismatch")
+		t.Fatal("archive metadata mismatch")
 	}
+	return view
 }
