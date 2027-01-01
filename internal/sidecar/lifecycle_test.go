@@ -138,6 +138,9 @@ func TestRestartBudgets(t *testing.T) {
 func TestShutdownCancelsPendingRestart(t *testing.T) {
 	b := &fakeBackend{}
 	s := fake(t, b)
+	if s.Start(t.Context()) != nil {
+		t.Fatal("start")
+	}
 	entered := make(chan time.Duration, 1)
 	stopped := make(chan struct{})
 	s.wait = func(ctx context.Context, d time.Duration) bool {
@@ -145,9 +148,6 @@ func TestShutdownCancelsPendingRestart(t *testing.T) {
 		<-ctx.Done()
 		close(stopped)
 		return false
-	}
-	if s.Start(t.Context()) != nil {
-		t.Fatal("start")
 	}
 	b.live.Load().exit <- 70
 	if receive(t, entered) != 500*time.Millisecond {
@@ -237,6 +237,9 @@ func TestStopDuringStartup(t *testing.T) {
 	s := fake(t, b)
 	var once sync.Once
 	s.wait = func(ctx context.Context, delay time.Duration) bool {
+		if b.healthCalls.Load() == 0 {
+			return true // Skip the initial grace and block during the first retry.
+		}
 		block := false
 		once.Do(func() { close(entered); block = true })
 		if block {

@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// Throne 1.5.0 can expose its local socket before it can service --health.
+const startupHealthGrace = time.Second
+
 // Supervisor controls at most one user-mode child. It never adopts a process.
 // The caller keeps the UI instance lock until Shutdown has confirmed exit.
 type Supervisor struct {
@@ -25,6 +28,7 @@ type run struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	child       process
+	healthAfter time.Time
 	api         client
 	access      *BusinessAccess
 	querying    bool
@@ -132,11 +136,19 @@ func (s *Supervisor) check(ctx context.Context) Check {
 	return ParseCheck(out, exit)
 }
 
+func (s *Supervisor) readinessContext(parent context.Context, r *run) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(parent, s.startup)
+	stop := context.AfterFunc(r.ctx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (s *Supervisor) launch(parent context.Context, r *run) error {
 	began := time.Now()
-	ctx, cancel := context.WithTimeout(parent, s.startup)
+	ctx, cancel := s.readinessContext(parent, r)
 	defer cancel()
-	defer context.AfterFunc(r.ctx, cancel)()
 	pre := s.check(ctx)
 	code := pre.Code
 	if ctx.Err() != nil {
@@ -178,11 +190,14 @@ func (s *Supervisor) launch(parent context.Context, r *run) error {
 		s.mu.Unlock()
 		return p
 	}
+	// Use one deadline per child, even if Start is canceled and Refresh or
+	// Shutdown takes over the first observation.
+	r.healthAfter = time.Now().Add(startupHealthGrace)
 	s.view.ProcessAlive = true
 	record(&s.view, op, began, Problem{})
 	s.mu.Unlock()
 	go s.monitor(r)
-	return s.poll(parent, r, true)
+	return s.poll(ctx, r, true)
 }
 
 func (s *Supervisor) monitor(r *run) {
@@ -223,7 +238,7 @@ func (s *Supervisor) RefreshLease(ctx context.Context, generation uint64) error 
 	return s.refresh(ctx, &generation)
 }
 
-func (s *Supervisor) refresh(ctx context.Context, lease *uint64) error {
+func (s *Supervisor) refresh(parent context.Context, lease *uint64) error {
 	s.mu.Lock()
 	r := s.current
 	if r == nil || r.child == nil {
@@ -243,13 +258,12 @@ func (s *Supervisor) refresh(ctx context.Context, lease *uint64) error {
 		s.view.Stale = true
 	}
 	s.mu.Unlock()
+	ctx, cancel := s.readinessContext(parent, r)
+	defer cancel()
 	return s.poll(ctx, r, false)
 }
 
-func (s *Supervisor) poll(parent context.Context, r *run, retry bool) error {
-	ctx, cancel := context.WithTimeout(parent, s.startup)
-	defer cancel()
-	defer context.AfterFunc(r.ctx, cancel)()
+func (s *Supervisor) poll(ctx context.Context, r *run, retry bool) error {
 	delay := 500 * time.Millisecond
 	var last Code
 	for {
@@ -262,7 +276,7 @@ func (s *Supervisor) poll(parent context.Context, r *run, retry bool) error {
 		v, api := s.view, r.api
 		s.mu.Unlock()
 
-		api, p := s.observe(ctx, &v, r.child.PID(), api)
+		api, p := s.observe(ctx, &v, r, api)
 		if ctx.Err() != nil {
 			if p.Code != TimedOut && p.Code != Canceled {
 				last = p.Code
@@ -321,9 +335,12 @@ func (s *Supervisor) poll(parent context.Context, r *run, retry bool) error {
 	}
 }
 
-func (s *Supervisor) observe(ctx context.Context, v *Snapshot, pid int, api client) (client, Problem) {
+func (s *Supervisor) observe(ctx context.Context, v *Snapshot, r *run, api client) (client, Problem) {
 	v.APIReachable = false
 	v.Degraded = ""
+	if remaining := time.Until(r.healthAfter); remaining > 0 {
+		s.wait(ctx, remaining)
+	}
 	if ctx.Err() != nil {
 		return api, Problem{Code: contextCode(ctx.Err())}
 	}
@@ -344,7 +361,7 @@ func (s *Supervisor) observe(ctx context.Context, v *Snapshot, pid int, api clie
 	if api == nil {
 		// A competing process can win the data-dir lock after preflight.
 		// Cross-check the post-launch owner and listener before authentication.
-		if code := s.verifyOwner(ctx, pid, v.Preflight.Version); code != OK {
+		if code := s.verifyOwner(ctx, r.child.PID(), v.Preflight.Version); code != OK {
 			return nil, Problem{Code: code}
 		}
 		api, code = s.backend.connect()

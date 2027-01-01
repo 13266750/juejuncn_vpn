@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	throne "github.com/throneproj/Throne-api"
@@ -109,9 +110,17 @@ func (b *fakeBackend) Shutdown(ctx context.Context) error {
 
 func fake(t *testing.T, b *fakeBackend) *Supervisor {
 	t.Helper()
-	s := New(Config{StartupTimeout: time.Second, ShutdownTimeout: time.Second})
-	s.backend = b
+	s := fakeWithDefaults(t, b)
+	s.startup, s.shutdown = time.Second, time.Second
 	s.wait = func(ctx context.Context, _ time.Duration) bool { return wait(ctx, time.Millisecond) }
+	return s
+}
+
+// Use the production wait function and time budgets inside synctest.
+func fakeWithDefaults(t *testing.T, b *fakeBackend) *Supervisor {
+	t.Helper()
+	s := New(Config{})
+	s.backend = b
 	t.Cleanup(func() {
 		if p := b.live.Load(); p != nil {
 			select {
@@ -328,6 +337,10 @@ func TestDegradedStillPermitsSafeStop(t *testing.T) {
 }
 
 func TestDeadlineAndRecovery(t *testing.T) {
+	synctest.Test(t, testDeadlineAndRecovery)
+}
+
+func testDeadlineAndRecovery(t *testing.T) {
 	for _, want := range []Code{NoAnswer, Unreachable, APIStarting, KeyMissing} {
 		var recoverNow atomic.Bool
 		b := &fakeBackend{}
@@ -351,9 +364,8 @@ func TestDeadlineAndRecovery(t *testing.T) {
 		if want == KeyMissing {
 			b.connectCode = KeyMissing
 		}
-		s := fake(t, b)
-		s.startup = 80 * time.Millisecond
-		s.wait = wait
+		s := fakeWithDefaults(t, b)
+		s.startup = startupHealthGrace + 80*time.Millisecond
 		if problemCode(s.Start(t.Context())) != StartupTimeout || s.Snapshot().Problem.Detail != want || !s.Snapshot().ProcessAlive || b.launches.Load() != 1 {
 			t.Errorf("startup budget for %s", want)
 		}

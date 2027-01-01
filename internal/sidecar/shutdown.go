@@ -89,7 +89,7 @@ func (s *Supervisor) requestStop(ctx context.Context, r *run, v *Snapshot, api c
 	}
 	for delay := 500 * time.Millisecond; api == nil; delay = nextDelay(delay) {
 		var p Problem
-		api, p = s.observe(ctx, v, r.child.PID(), nil)
+		api, p = s.observe(ctx, v, r, nil)
 		if api != nil {
 			break
 		}
