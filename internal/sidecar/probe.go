@@ -27,13 +27,37 @@ type Check struct {
 	KillSwitchPrivilegeWarning bool `json:"killSwitchPrivilegeWarning"`
 }
 
+const (
+	maxVersionLength = 64 // Same bound as the release tag.
+	versionNumber    = `(?:0|[1-9][0-9]*)`
+	stableVersion    = versionNumber + `\.` + versionNumber + `\.` + versionNumber
+)
+
 var (
 	freeLine    = regexp.MustCompile(`^instance: none(?: \((?:no data dir yet|the last owner, PID [0-9]+, has exited)\))?$`)
-	buildLine   = regexp.MustCompile(`^build:\s*Throne\s+v?([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})(?:,|$)`)
+	buildLine   = regexp.MustCompile(`^build:\s*Throne\s+v?(` + stableVersion + `)(?:,|$)`)
 	coreLine    = regexp.MustCompile(`^core:\s*ThroneCore\s+v?([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})(?:,|$)`)
 	ownedLine   = regexp.MustCompile(`^instance: running: headless \(PID ([0-9]+)(?:, [^)]*)?\); connection [a-z]+, API listening \((127\.0\.0\.1:[0-9]+)\)$`)
-	versionText = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+	versionText = regexp.MustCompile(`^` + stableVersion + `$`)
 )
+
+// SupportedVersion accepts only canonical stable runtime versions. Compare
+// decimal components by length and then digits to avoid integer overflow.
+func SupportedVersion(v string) bool {
+	if len(v) > maxVersionLength || !versionText.MatchString(v) {
+		return false
+	}
+	minimum := strings.Split(MinimumThroneVersion, ".")
+	for i, part := range strings.Split(v, ".") {
+		if len(part) != len(minimum[i]) {
+			return len(part) > len(minimum[i])
+		}
+		if part != minimum[i] {
+			return part > minimum[i]
+		}
+	}
+	return true
+}
 
 func ParseCheck(output []byte, exit int) Check {
 	c := Check{Exit: exit, Instance: "unknown"}
@@ -84,7 +108,7 @@ func ParseCheck(output []byte, exit int) Check {
 			continue
 		}
 		if strings.HasPrefix(body, "build:") {
-			if fields := buildLine.FindStringSubmatch(body); !buildSeen && fields != nil {
+			if fields := buildLine.FindStringSubmatch(body); !buildSeen && fields != nil && len(fields[1]) <= maxVersionLength {
 				c.Version = fields[1]
 			} else {
 				c.Version = ""

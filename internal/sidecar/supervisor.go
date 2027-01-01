@@ -148,7 +148,7 @@ func (s *Supervisor) launch(parent context.Context, r *run) error {
 			code = OwnerUnknown
 		case pre.Instance != "free":
 			code = InstanceConflict
-		case pre.Version != ThroneVersion:
+		case !SupportedVersion(pre.Version):
 			code = Unsupported
 		}
 	}
@@ -344,7 +344,7 @@ func (s *Supervisor) observe(ctx context.Context, v *Snapshot, pid int, api clie
 	if api == nil {
 		// A competing process can win the data-dir lock after preflight.
 		// Cross-check the post-launch owner and listener before authentication.
-		if code := s.verifyOwner(ctx, pid); code != OK {
+		if code := s.verifyOwner(ctx, pid, v.Preflight.Version); code != OK {
 			return nil, Problem{Code: code}
 		}
 		api, code = s.backend.connect()
@@ -367,12 +367,12 @@ func (s *Supervisor) observe(ctx context.Context, v *Snapshot, pid int, api clie
 	}
 }
 
-func (s *Supervisor) verifyOwner(ctx context.Context, pid int) Code {
+func (s *Supervisor) verifyOwner(ctx context.Context, pid int, preflightVersion string) Code {
 	check := s.check(ctx)
 	if check.Code != OK {
 		return check.Code
 	}
-	if check.Version != ThroneVersion {
+	if !SupportedVersion(check.Version) || check.Version != preflightVersion {
 		return Unsupported
 	}
 	if check.Instance != "running" || check.pid != pid || pid <= 0 || check.listener != s.addr {

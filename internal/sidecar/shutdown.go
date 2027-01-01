@@ -83,7 +83,7 @@ func (s *Supervisor) Shutdown(parent context.Context) error {
 // observations within the stop budget. Never replay an uncertain write.
 func (s *Supervisor) requestStop(ctx context.Context, r *run, v *Snapshot, api client) Problem {
 	if api != nil {
-		if code := s.verifyOwner(ctx, r.child.PID()); code != OK {
+		if code := s.verifyOwner(ctx, r.child.PID(), v.Preflight.Version); code != OK {
 			return Problem{Code: code}
 		}
 	}

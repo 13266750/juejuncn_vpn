@@ -95,7 +95,7 @@ func project(v *Snapshot, st *throne.Status) Problem {
 	}
 	v.APIReachable = true
 	v.Version = ""
-	if versionText.MatchString(st.Version) {
+	if len(st.Version) <= maxVersionLength && versionText.MatchString(st.Version) {
 		v.Version = st.Version
 	}
 	v.CoreAlive = st.Core
@@ -125,7 +125,7 @@ func project(v *Snapshot, st *throne.Status) Problem {
 		}
 	}
 	switch {
-	case v.Version != ThroneVersion || v.Version != v.Preflight.Version:
+	case !SupportedVersion(v.Version) || v.Version != v.Preflight.Version:
 		return Problem{Code: Unsupported}
 	case !v.Capabilities.Headless:
 		return Problem{Code: NotHeadless}

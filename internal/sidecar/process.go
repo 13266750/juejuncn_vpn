@@ -14,8 +14,11 @@ import (
 )
 
 const (
-	DefaultPort   = 9095
-	ThroneVersion = "1.5.0"
+	DefaultPort           = 9095
+	MinimumThroneVersion  = "1.4.0"
+	BaselineThroneVersion = "1.5.0"
+	// ThroneVersion retains the verified baseline for existing callers.
+	ThroneVersion = BaselineThroneVersion
 	checkMode     = "--check"
 	healthMode    = "--health"
 	runMode       = "--headless"

@@ -30,6 +30,7 @@ func (p *fakeProcess) Wait() int {
 }
 
 type fakeBackend struct {
+	ownerVersion                                     string
 	live                                             atomic.Pointer[fakeProcess]
 	launches, healthCalls, connections, reads, stops atomic.Int32
 	check                                            string
@@ -50,7 +51,11 @@ func (b *fakeBackend) probe(ctx context.Context, mode string) ([]byte, int, Code
 			if b.wrongPID {
 				pid++
 			}
-			return []byte(ownedCheck(pid)), 0, OK
+			check := ownedCheck(pid)
+			if b.ownerVersion != "" {
+				check = strings.Replace(check, BaselineThroneVersion, b.ownerVersion, 1)
+			}
+			return []byte(check), 0, OK
 		}
 		if b.check != "" {
 			return []byte(b.check), 0, OK
@@ -215,7 +220,7 @@ func TestPreflightBlocksLaunch(t *testing.T) {
 		want  Code
 	}{
 		{cleanCheck + "[FAIL] port 9095: in use", PortConflict},
-		{strings.Replace(cleanCheck, "1.5.0", "1.6.0", 1), Unsupported},
+		{strings.Replace(cleanCheck, "1.5.0", "1.3.2", 1), Unsupported},
 		{strings.Replace(cleanCheck, "build", "localized", 1), Unsupported},
 		{ownedCheck(12), InstanceConflict},
 		{"[INFO] build: Throne 1.5.0", OwnerUnknown},

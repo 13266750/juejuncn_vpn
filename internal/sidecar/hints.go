@@ -10,8 +10,10 @@ func (p Problem) Hint() string {
 		return "实例或运行状态已变化，请刷新并重新核验当前实例。"
 	case NotInstalled, MissingCore, WrongBinary, InvalidInstall, UnsafeInstall, InstallChanged, ChooseInstallation:
 		return "请确认完整发行包的来源、平台与目录权限，再选择配套安装的 Throne 和 ThroneCore。"
-	case Unsupported, NotHeadless:
-		return "请核对 Throne 1.5.0 和 headless 模式。其他版本请先在隔离目录验证。"
+	case Unsupported:
+		return "需要 Throne " + MinimumThroneVersion + " 或更新的稳定版，请核对预检与运行版本是否一致。" + BaselineThroneVersion + " 为已验证基线。"
+	case NotHeadless:
+		return "请确认当前 Throne 实例已启用无界面模式。"
 	case PortConflict, ListenFailed:
 		return "请检查端口占用和监听权限。若管理端口冲突，请确认其他空闲回环端口后重新预检。"
 	case InstanceConflict, OwnerUnknown, DataUnsafe:
