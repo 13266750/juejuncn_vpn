@@ -16,7 +16,7 @@ const phases: Record<string, string> = {
   preparing: '准备中', downloading: '下载中', verifying: '校验中', extracting: '解压中',
   installing: '安装中', done: '完成', failed: '失败', canceled: '已取消',
 }
-const compatibility = '监督器仅验证了 1.5.0，其他版本可能在启动时被拒绝（unsupported_version）。'
+const compatibility = '支持启动 1.4.0 及以上的官方稳定版。1.5.0 是已验证基线，其他版本尚未逐版实测。'
 const backup = '各版本共用数据目录。跨版本前请先备份，回切程序不会回退数据库。'
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hour12: false })
 const unsafe = /[\\/:]|\p{C}|[a-z0-9_-]{24,}|\b[a-z0-9-]+\.[a-z]{2,}\b/iu

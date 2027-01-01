@@ -34,7 +34,7 @@ const unknown = '待确认'
 function status(v: Snapshot, stale: boolean) {
   if (v.discovery === 'multiple') return ['待选择', '找到多个安装', '请核对来源并选择本次使用的安装，选定后再启动。']
   if (v.discovery === 'rejected') return ['错误', '安装未通过检查', '请检查主程序与配套核心的版本、架构和目录权限。']
-  if (v.discovery === 'not_installed') return ['未安装', '未找到 Throne', '请从官方渠道安装完整的 Throne 1.5.0 发行包，或选择已有安装中的主程序。']
+  if (v.discovery === 'not_installed') return ['未安装', '未找到 Throne', '可在「核心管理」下载 Throne 1.4.0 及以上稳定版，或选择已有安装。']
   if (v.pending === 'exit' || v.pending === 'stop' || v.phase === 'stopping')
     return ['停止中', '正在等待进程退出', '确认进程停止前，请保留窗口。']
   if (v.pending === 'start' || v.phase === 'starting')

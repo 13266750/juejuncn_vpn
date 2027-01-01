@@ -135,6 +135,22 @@ describe('独立核心管理入口和本地状态', () => {
 })
 
 describe('按需查询官方版本', () => {
+  it('可下载受支持的非基线版本，页面与下载确认均区分启动范围和实测基线', async () => {
+    const f = stopped()
+    f.api.CoreAvailable.mockImplementationOnce(async (g, q) => reply(g, q, [release('1.5.1')]))
+    await open(f)
+    await click('获取官方版本')
+    expect(official().queryByText('已验证基线 1.5.0')).toBeNull()
+    expect(button('下载并安装').disabled).toBe(false)
+    await click('下载并安装')
+    for (const section of [screen.getByRole('region', { name: '使用说明' }), screen.getByRole('dialog')]) {
+      expect(section.textContent).toContain('支持启动 1.4.0 及以上的官方稳定版')
+      expect(section.textContent).toContain('1.5.0 是已验证基线，其他版本尚未逐版实测')
+    }
+    await click('取消')
+    expect(f.api.CoreDownload).not.toHaveBeenCalled()
+  })
+
   it.each(['github_rate_limited', 'github_unavailable', 'timeout'])('仅手动重试 %s，区分未知与空结果', async code => {
     const f = stopped()
     f.api.CoreAvailable.mockImplementationOnce(async (g, q) => reply(g, q, null, problem(code, '示例网络提示')))
@@ -458,7 +474,8 @@ describe('显式选择', () => {
     await click('切换到该版本')
     const dialog = screen.getByRole('dialog')
     expect(document.activeElement).toBe(button('取消'))
-    for (const text of ['不会启动核心', 'unsupported_version', '备份', '不会回退数据库'])
+    for (const text of ['不会启动核心', '支持启动 1.4.0 及以上的官方稳定版', '1.5.0 是已验证基线',
+      '其他版本尚未逐版实测', '各版本共用数据目录', '跨版本前请先备份', '不会回退数据库'])
       expect(dialog.textContent).toContain(text)
     await click('取消')
     expect(f.api.CoreSetActive).not.toHaveBeenCalled()

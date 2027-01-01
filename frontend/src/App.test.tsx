@@ -80,6 +80,7 @@ describe('desktop state', () => {
     expect(api.SetInstallation).toHaveBeenCalledWith('1.0')
     expect(api.Start).not.toHaveBeenCalled()
     expect(screen.getByText('未找到 Throne')).toBeTruthy()
+    expect(screen.getByText(/「核心管理」下载 Throne 1\.4\.0 及以上稳定版/)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('外观'), {target: {value: 'dark'}})
     expect(document.querySelector('.shell')?.getAttribute('data-theme')).toBe('dark')
   })
