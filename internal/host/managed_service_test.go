@@ -143,6 +143,28 @@ func TestManagedServiceReadPublication(t *testing.T) {
 	}
 }
 
+func TestManagedServiceLateExitAfterTunStop(t *testing.T) {
+	h := newTunHarness(t)
+	h.start()
+	assertManaged(t, h.toggle(true), "")
+	s := boundService(h.ManagedCoordinator)
+	h.mu.Lock()
+	run := h.live
+	h.mu.Unlock()
+	h.net.failRemove = true
+	assertManaged(t, h.toggle(false), "tun_cleanup_pending")
+	r := requestFor(s)
+	// Deliver Finished after the explicit switch returned its recovery state.
+	h.watchManaged(run)
+	status := s.InspectTun(t.Context(), r)
+	bindingError(t, status, "tun_cleanup_pending")
+	if !status.Data.Pending || h.net.removes != 1 {
+		t.Fatal("late exit replayed cleanup or lost recovery")
+	}
+	h.net.failRemove = false
+	bindingData(t, s.CleanupTun(t.Context(), r))
+}
+
 func TestManagedServiceIssueContract(t *testing.T) {
 	h := newManagedHarness(t)
 	s := boundService(h.ManagedCoordinator)

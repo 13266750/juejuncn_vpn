@@ -397,6 +397,13 @@ func (m *ManagedCoordinator) stopCore() Issue {
 		m.block(p, false)
 		return p
 	}
+	// The caller already rotated the host generation. A failed cleanup
+	// retains this run for explicit recovery, not a second exit notification.
+	if r != nil {
+		m.mu.Lock()
+		r.stopped = true
+		m.mu.Unlock()
+	}
 	return m.finishStopped(r, false)
 }
 
@@ -425,7 +432,7 @@ func (m *ManagedCoordinator) watchManaged(r *managedRun) {
 	<-m.engine.Finished(r.generation)
 	for {
 		m.mu.Lock()
-		if m.live != r || m.drain != nil {
+		if m.live != r || r.stopped || m.drain != nil {
 			m.mu.Unlock()
 			return
 		}

@@ -89,6 +89,7 @@ type managedJob struct {
 type managedRun struct {
 	target     managedTarget
 	tun        bool
+	stopped    bool // mu: explicit stop confirmed, cleanup may still be pending
 	generation string
 	config     *managedConfig
 	http       engine.Listener
