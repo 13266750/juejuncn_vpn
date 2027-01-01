@@ -180,9 +180,12 @@ func (r *Registry) offer(p Provider, g remoteRelease) (Offer, Issue) {
 	return o, Issue{}
 }
 
-// Asset-rich releases from both managed repositories can exceed the decoded
-// 8 MiB budget at the legacy page size. Keep the byte limit independent.
-const officialPageSize = 20
+// Keep the managed window independent of the legacy feed. Asset-rich pages
+// can span several MiB each and share a single one-minute deadline.
+const (
+	officialPageSize = 20
+	officialMaxPages = 2
+)
 
 func (r *Registry) Available(ctx context.Context, k Kind) (Releases, Issue) {
 	p, ok := provider(k)
@@ -193,7 +196,7 @@ func (r *Registry) Available(ctx context.Context, k Kind) (Releases, Issue) {
 	defer cancel()
 	seen := map[string]bool{}
 	out := Releases{Items: []Offer{}}
-	for page := 1; page <= maxPages; page++ {
+	for page := 1; page <= officialMaxPages; page++ {
 		addr := p.api() + "?per_page=" + strconv.Itoa(officialPageSize)
 		if page > 1 {
 			addr += "&page=" + strconv.Itoa(page)
@@ -226,7 +229,7 @@ func (r *Registry) Available(ctx context.Context, k Kind) (Releases, Issue) {
 		if !next {
 			break
 		}
-		out.Truncated = page == maxPages
+		out.Truncated = page == officialMaxPages
 	}
 	slices.SortFunc(out.Items, func(a, b Offer) int { return compareVersion(b.Version, a.Version) })
 	return out, interrupted(ctx)

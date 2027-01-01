@@ -194,6 +194,88 @@ func TestInterruptedPublication(t *testing.T) {
 	}
 }
 
+func TestManagedXrayPackage(t *testing.T) {
+	// Match the upstream layout, with synthetic bytes for every file.
+	extras := []string{"xray_no_window.vbs", "xray_no_window.cmd", "xray_no_window.ps1", "wintun.dll"}
+	files := []entry{
+		{"README.md", []byte("fixture"), 0600},
+		{"xray.exe", peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700},
+		{"geoip.dat", []byte("fixture"), 0600},
+		{"geosite.dat", []byte("fixture"), 0600},
+		{"LICENSE", []byte("fixture"), 0600},
+		{"LICENSE-Wintun", []byte("fixture"), 0600},
+	}
+	for _, name := range extras {
+		files = append(files, entry{name, []byte("fixture"), 0700})
+	}
+	ctx := t.Context()
+	r := manager(t).Managed()
+	o := serveManaged(t, r, Xray, "26.12.31", makeZip(t, files...))
+	result, i := r.Install(ctx, o, nil)
+	expect(t, i, "")
+	expect(t, result.Warning, "")
+	expect(t, r.Recover(ctx), "")
+	_, i = r.SetActive(ctx, Xray, o.Version, result.Revision, gateOK())
+	expect(t, i, "")
+	p, i := r.Active(ctx, Xray, o.Version)
+	expect(t, i, "")
+	lease, i := p.Pin(ctx)
+	expect(t, i, "")
+	dir := filepath.Join(r.manager.dir, string(Xray), o.Version)
+	ok := lease.Path() == filepath.Join(dir, "xray.exe") && lease.Recheck(ctx)
+	lease.Close()
+	if !ok {
+		t.Fatal("unexpected Xray program or inventory")
+	}
+	for _, name := range extras {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		must(t, err)
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0111 != 0 {
+			t.Fatalf("unexpected permissions on %s", name)
+		}
+		// Change just the contents, keeping the same length and file identity.
+		must(t, os.WriteFile(path, []byte("changed"), 0600))
+		_, i = r.Active(ctx, Xray, o.Version)
+		expect(t, i, InvalidInstall)
+		must(t, os.WriteFile(path, []byte("fixture"), 0600))
+		_, i = r.Active(ctx, Xray, o.Version)
+		expect(t, i, "")
+	}
+}
+
+func TestManagedRejectsUnapprovedFiles(t *testing.T) {
+	for _, k := range []Kind{SingBox, Xray} {
+		p, _ := provider(k)
+		reject := func(names ...string) {
+			t.Helper()
+			files := []entry{{p.exe, []byte("fixture"), 0700}}
+			for _, name := range names {
+				files = append(files, entry{name, []byte("fixture"), 0600})
+			}
+			b := makeZip(t, files...)
+			z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+			must(t, err)
+			if _, i := inspectManaged(z.File, p, "1.0.0"); i.Code != UnsafeArchive {
+				t.Fatalf("%s accepted unsafe files %v or returned wrong issue %q", k, names, i.Code)
+			}
+		}
+		for _, name := range []string{"other.dll", "other.ps1", "other.vbs", "other.cmd", "xray_no_window.bat"} {
+			reject(name)
+		}
+		for _, name := range []string{"wintun.dll", "xray_no_window.ps1", "xray_no_window.vbs", "xray_no_window.cmd"} {
+			reject("sub/" + name)
+			reject(strings.ToUpper(name))
+			if k == SingBox {
+				reject(name)
+			} else {
+				reject(name, name)
+				reject(name, strings.ToUpper(name))
+			}
+		}
+	}
+}
+
 func TestManagedZipLimits(t *testing.T) {
 	p, _ := provider(Xray)
 	exe := entry{"xray.exe", peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700}

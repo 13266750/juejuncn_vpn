@@ -2,6 +2,7 @@ package corestore
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -17,8 +18,8 @@ func TestOfficialLargeReleasePages(t *testing.T) {
 		bytesPerRelease int
 		versions        []string
 	}{
-		{SingBox, 278532, []string{"1.14.13", "1.14.12"}},
-		{Xray, 105255, []string{"26.12.31", "26.12.22", "26.11.9"}},
+		{SingBox, 285000, []string{"1.14.13", "1.14.12"}},
+		{Xray, 108000, []string{"26.12.31", "26.12.22", "26.11.9"}},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
 			m := manager(t)
@@ -47,7 +48,7 @@ func TestOfficialLargeReleasePages(t *testing.T) {
 			}
 			decoded, err := json.Marshal(batch)
 			must(t, err)
-			if len(decoded) > 8<<20 || len(decoded)*5 <= 8<<20 {
+			if len(decoded) > 8<<20 || len(decoded) < 2<<20 {
 				t.Fatal("invalid release size fixture")
 			}
 			loopback(t, m, func(w http.ResponseWriter, req *http.Request) {
@@ -76,6 +77,35 @@ func TestOfficialLargeReleasePages(t *testing.T) {
 				expect(t, o.Blocked, Unverified)
 			}
 			t.Logf("decoded bytes=%d releases=%d stable=%d", len(decoded), len(batch), len(got.Items))
+		})
+	}
+}
+
+func TestOfficialSecondPageInterrupted(t *testing.T) {
+	for _, want := range []Code{Canceled, TimedOut} {
+		t.Run(string(want), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r := manager(t).Managed()
+			calls := 0
+			r.api.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					res := apiResponse(t, []remoteRelease{remote(SingBox, "1.14.13", []byte("fixture"))})
+					res.Header.Set("Link", "<ignored>; rel=\"next\"")
+					return res, nil
+				}
+				if want == Canceled {
+					cancel()
+					return nil, req.Context().Err()
+				}
+				return nil, context.DeadlineExceeded
+			})
+			out, i := r.Available(ctx, SingBox)
+			expect(t, i, want)
+			if calls != 2 || out.Items != nil || out.Truncated {
+				t.Fatal("interrupted page returned a partial list or retried")
+			}
 		})
 	}
 }

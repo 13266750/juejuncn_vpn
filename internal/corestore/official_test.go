@@ -63,6 +63,9 @@ func TestOfficialPages(t *testing.T) {
 		var budget time.Time
 		r.api.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
 			pages++
+			if pages > 2 {
+				t.Fatal("requested a third managed release page")
+			}
 			deadline, ok := req.Context().Deadline()
 			if pages == 1 {
 				budget = deadline
@@ -74,18 +77,22 @@ func TestOfficialPages(t *testing.T) {
 			if !ok || !deadline.Equal(budget) || time.Until(budget) > time.Minute || url != req.URL.String() {
 				t.Fatal("wrong paging budget or origin")
 			}
-			row := remote(k, []string{"0.1.0", "25.9.1", "25.10.1", "2.0.0", "25.10.2"}[pages-1], []byte{0})
+			row := remote(k, []string{"25.9.1", "25.10.1"}[pages-1], []byte{0})
 			draft, pre := row, row
 			yes := true
 			draft.Draft = &yes
 			pre.Prerelease = &yes
-			res := apiResponse(t, []remoteRelease{draft, pre, row, remote(k, "1.2.3-beta", nil), remote(k, "01.2.3", nil)})
+			batch := []remoteRelease{draft, pre, remote(k, "1.2.3-beta", nil), remote(k, "01.2.3", nil)}
+			for len(batch) < 19 {
+				batch = append(batch, pre)
+			}
+			res := apiResponse(t, append(batch, row))
 			res.Header.Set("Link", "<ignored>; rel=\"next\"")
 			return res, nil
 		})
 		out, i := r.Available(t.Context(), k)
 		expect(t, i, "")
-		if pages != 5 || !out.Truncated || len(out.Items) != 5 || out.Items[0].Version != "25.10.2" || out.Items[4].Version != "0.1.0" {
+		if pages != 2 || !out.Truncated || len(out.Items) != 2 || out.Items[0].Version != "25.10.1" || out.Items[1].Version != "25.9.1" {
 			t.Fatal("wrong versions or truncation")
 		}
 		for _, o := range out.Items {

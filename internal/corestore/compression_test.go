@@ -89,8 +89,19 @@ func TestDecodedReleaseLimit(t *testing.T) {
 			if encoded.Len() >= maxResponseSize {
 				t.Fatal("fixture did not compress")
 			}
+			p, _ := provider(SingBox)
+			first, err := json.Marshal([]remoteRelease{remote(SingBox, "1.14.13", []byte("fixture"))})
+			must(t, err)
 			loopback(t, m, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Encoding", "gzip")
+				// Test the managed limit on page two after a valid first page.
+				if r.URL.Path == "/repos/"+p.repo+"/releases" && r.URL.RawQuery == "per_page=20" {
+					w.Header().Set("Link", "<ignored>; rel=\"next\"")
+					z := gzip.NewWriter(w)
+					_, _ = z.Write(first)
+					_ = z.Close()
+					return
+				}
 				w.Header().Set("Content-Length", strconv.Itoa(encoded.Len()))
 				w.Write(encoded.Bytes())
 			})
@@ -101,12 +112,15 @@ func TestDecodedReleaseLimit(t *testing.T) {
 			if n > maxResponseSize {
 				expect(t, i, InvalidRelease)
 				expect(t, managedIssue, InvalidRelease)
-				if items != nil || releases.Items != nil {
+				if items != nil || releases.Items != nil || releases.Truncated {
 					t.Fatal("oversized response returned a partial list")
 				}
 			} else {
 				expect(t, i, "")
 				expect(t, managedIssue, "")
+				if releases.Truncated || len(releases.Items) != 1 || releases.Items[0].Version != "1.14.13" {
+					t.Fatal("valid second page changed the complete list")
+				}
 			}
 		})
 	}

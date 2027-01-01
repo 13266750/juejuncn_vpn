@@ -74,7 +74,7 @@ func (m manifest) valid(k Kind) bool {
 			}
 			if !dir && f.Name == rec.Program {
 				found = true
-			} else if !dir && !packageData(f.Name) {
+			} else if !dir && !p.allowsCompanion(f.Name) {
 				return false
 			}
 		}

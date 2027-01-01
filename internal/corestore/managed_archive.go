@@ -81,9 +81,14 @@ func centralOK(f io.ReaderAt, size int64) bool {
 	return err == nil && pos == length
 }
 
-// Only the named executable and inert data/documentation are unpacked.
-// A future executable dependency requires a reviewed, versioned policy.
-func packageData(name string) bool {
+// Use the same policy for ZIP entries and manifest readback. Only entry
+// identifies a program. Xray's runtime DLL and unused launcher scripts must
+// match the full, case-sensitive root path and stay in the verified inventory.
+func (p Provider) allowsCompanion(name string) bool {
+	switch name {
+	case "wintun.dll", "xray_no_window.vbs", "xray_no_window.cmd", "xray_no_window.ps1":
+		return p.kind == Xray
+	}
 	switch strings.ToLower(path.Ext(name)) {
 	case ".txt", ".md", ".json", ".dat", ".yaml", ".yml", ".ini", ".toml", ".csv", ".html", ".png", ".ico":
 		return true
@@ -121,7 +126,7 @@ func inspectManaged(files []*zip.File, p Provider, v string) (string, Issue) {
 				return "", issue(WrongBinary)
 			}
 			program = name
-		} else if !packageData(name) {
+		} else if !p.allowsCompanion(name) {
 			return "", issue(UnsafeArchive)
 		}
 	}
