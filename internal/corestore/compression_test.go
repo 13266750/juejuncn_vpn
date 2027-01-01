@@ -95,13 +95,18 @@ func TestDecodedReleaseLimit(t *testing.T) {
 				w.Write(encoded.Bytes())
 			})
 			items, i := m.Available(t.Context())
+			managed := m.Managed()
+			managed.api.Transport = m.api.Transport
+			releases, managedIssue := managed.Available(t.Context(), SingBox)
 			if n > maxResponseSize {
 				expect(t, i, InvalidRelease)
-				if items != nil {
+				expect(t, managedIssue, InvalidRelease)
+				if items != nil || releases.Items != nil {
 					t.Fatal("oversized response returned a partial list")
 				}
 			} else {
 				expect(t, i, "")
+				expect(t, managedIssue, "")
 			}
 		})
 	}

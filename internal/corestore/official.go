@@ -180,6 +180,10 @@ func (r *Registry) offer(p Provider, g remoteRelease) (Offer, Issue) {
 	return o, Issue{}
 }
 
+// Asset-rich releases from both managed repositories can exceed the decoded
+// 8 MiB budget at the legacy page size. Keep the byte limit independent.
+const officialPageSize = 20
+
 func (r *Registry) Available(ctx context.Context, k Kind) (Releases, Issue) {
 	p, ok := provider(k)
 	if !ok {
@@ -190,7 +194,7 @@ func (r *Registry) Available(ctx context.Context, k Kind) (Releases, Issue) {
 	seen := map[string]bool{}
 	out := Releases{Items: []Offer{}}
 	for page := 1; page <= maxPages; page++ {
-		addr := p.api() + "?per_page=" + strconv.Itoa(pageSize)
+		addr := p.api() + "?per_page=" + strconv.Itoa(officialPageSize)
 		if page > 1 {
 			addr += "&page=" + strconv.Itoa(page)
 		}
@@ -199,7 +203,7 @@ func (r *Registry) Available(ctx context.Context, k Kind) (Releases, Issue) {
 		if i.Code != "" {
 			return Releases{}, i
 		}
-		if batch == nil || len(batch) > pageSize {
+		if batch == nil || len(batch) > officialPageSize {
 			return Releases{}, issue(InvalidRelease)
 		}
 		for _, g := range batch {

@@ -67,7 +67,7 @@ func TestOfficialPages(t *testing.T) {
 			if pages == 1 {
 				budget = deadline
 			}
-			url := p.api() + "?per_page=100"
+			url := p.api() + "?per_page=20"
 			if pages > 1 {
 				url += "&page=" + strconv.Itoa(pages)
 			}
