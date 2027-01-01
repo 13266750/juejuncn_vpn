@@ -1,0 +1,234 @@
+package corestore
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"debug/pe"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func gateOK() SelectionGate {
+	return SelectionGate{Ready: func() bool { return true }, InspectVersion: func(ctx context.Context, p Program) Issue {
+		l, i := p.Pin(ctx)
+		if i.Code == "" {
+			l.Close()
+		}
+		return i
+	}}
+}
+
+func TestManagedLifecycle(t *testing.T) {
+	m := manager(t)
+	r := m.Managed()
+	ctx := t.Context()
+	base, i := m.open(true)
+	expect(t, i, "")
+	must(t, base.WriteFile(stateFile, []byte("legacy"), 0600))
+	base.Close()
+	for _, k := range []Kind{SingBox, Xray} {
+		for n, v := range []string{"0.9.0", "1.10.0"} {
+			o := serveManaged(t, r, k, v, managedZip(t, k, v))
+			var phases []Phase
+			result, i := r.Install(ctx, o, func(p Progress) {
+				phases = append(phases, p.Phase)
+				if p.Phase == Installing {
+					_, i := r.SetActive(ctx, k, v, 0, gateOK())
+					expect(t, i, Busy)
+					independent, i := New(filepath.Dir(m.dir))
+					expect(t, i, "")
+					other := independent.Managed()
+					expect(t, other.write(Xray, func(*os.Root) Issue { t.Fatal("second writer"); return Issue{} }), Busy)
+				}
+			})
+			expect(t, i, "")
+			expect(t, result.Warning, "")
+			if !slices.Equal(slices.Compact(phases), []Phase{Downloading, Verifying, Extracting, Installing, Done}) || result.Revision != uint64(n+1) {
+				t.Fatal("progress or revision")
+			}
+			again, i := r.Install(ctx, o, nil)
+			expect(t, i, "")
+			if again.Revision != result.Revision {
+				t.Fatal("non-idempotent")
+			}
+		}
+		snapshot, i := r.Installed(ctx, k)
+		expect(t, i, "")
+		if snapshot.Selected != "" || len(snapshot.Installed) != 2 || snapshot.Installed[0].Version != "1.10.0" {
+			t.Fatal("wrong install or implicit selection")
+		}
+		_, i = r.SetActive(ctx, k, "0.9.0", 2, SelectionGate{})
+		expect(t, i, SelectionBlocked)
+		_, i = r.SetActive(ctx, k, "0.9.0", 1, gateOK())
+		expect(t, i, RevisionConflict)
+		for n, v := range []string{"0.9.0", "1.10.0", "0.9.0"} {
+			rev := uint64(n + 2)
+			result, i := r.SetActive(ctx, k, v, rev, gateOK())
+			expect(t, i, "")
+			if result.Revision != rev+1 {
+				t.Fatal("selection revision")
+			}
+			bad := gateOK()
+			bad.InspectVersion = func(context.Context, Program) Issue { return issue(InspectionFailed) }
+			_, i = r.SetActive(ctx, k, "1.10.0", rev+1, bad)
+			expect(t, i, InspectionFailed)
+			p, i := r.Active(ctx, k, v)
+			expect(t, i, "")
+			l, i := p.Pin(ctx)
+			expect(t, i, "")
+			if !filepath.IsAbs(l.Path()) || !l.Recheck(ctx) {
+				t.Fatal("unverified program")
+			}
+			l.Close()
+		}
+	}
+	old, err := os.ReadFile(filepath.Join(m.dir, stateFile))
+	if err != nil || string(old) != "legacy" {
+		t.Fatal("legacy touched")
+	}
+}
+
+func TestManagedDiskChanges(t *testing.T) {
+	for _, rel := range []string{"1.0.0/geoip.dat", "1.0.0/xray.exe", "1.0.0/other.dll", "downloads/1.0.0/Xray-windows-64.zip"} {
+		r := manager(t).Managed()
+		o := serveManaged(t, r, Xray, "1.0.0", managedZip(t, Xray, "1.0.0"))
+		_, i := r.Install(t.Context(), o, nil)
+		expect(t, i, "")
+		_, i = r.SetActive(t.Context(), Xray, o.Version, 1, gateOK())
+		expect(t, i, "")
+		name := filepath.Join(r.manager.dir, "xray", filepath.FromSlash(rel))
+		if strings.HasSuffix(rel, "geoip.dat") {
+			must(t, os.Rename(name, name+".old"))
+			must(t, os.WriteFile(name, []byte("fixture"), 0600))
+			must(t, os.Remove(name+".old"))
+		} else {
+			must(t, os.WriteFile(name, []byte("changed"), 0600))
+		}
+		if _, i = r.Active(t.Context(), Xray, o.Version); i.Code == "" {
+			t.Fatal("tampering accepted")
+		}
+		view, i := r.Installed(t.Context(), Xray)
+		expect(t, i, InvalidActive)
+		if len(view.Installed) != 0 || view.Selected != "" {
+			t.Fatal("damaged entry visible")
+		}
+	}
+}
+
+func TestManagedCancel(t *testing.T) {
+	for _, phase := range []Phase{Downloading, Extracting, Installing, Done} {
+		r := manager(t).Managed()
+		o := serveManaged(t, r, Xray, "1.0.0", managedZip(t, Xray, "1.0.0"))
+		ctx, cancel := context.WithCancel(t.Context())
+		_, i := r.Install(ctx, o, func(p Progress) {
+			if p.Phase == phase {
+				cancel()
+			}
+		})
+		cancel()
+		if phase == Done {
+			expect(t, i, "")
+		} else {
+			expect(t, i, Canceled)
+		}
+		expect(t, r.Recover(t.Context()), "")
+		view, i := r.Installed(t.Context(), Xray)
+		expect(t, i, "")
+		if (len(view.Installed) > 0) != (phase == Done) {
+			t.Fatal("wrong commit on cancellation")
+		}
+	}
+}
+
+func TestInterruptedPublication(t *testing.T) {
+	for step := 0; step <= 4; step++ {
+		r := manager(t).Managed()
+		v := "2.0.0"
+		o := serveManaged(t, r, Xray, v, managedZip(t, Xray, v))
+		p, _ := provider(Xray)
+		root, i := r.open(Xray, true)
+		expect(t, i, "")
+		old, i := loadManifest(root, Xray)
+		expect(t, i, "")
+		expect(t, ensureDir(root, downloads), "")
+		s, i := newStage(root)
+		expect(t, i, "")
+		rec, i := r.prepare(t.Context(), s, p, o, func(Phase, int64) {})
+		expect(t, i, "")
+		next := manifest{1, Xray, 1, "", []managedRecord{rec}}
+		expect(t, stageCommit(s, old, next, v), "")
+		if step >= 1 {
+			must(t, root.Rename(s.archive(), filepath.Join(downloads, v)))
+		}
+		if step >= 2 {
+			must(t, root.Rename(s.unpacked(), v))
+		}
+		if step == 3 {
+			must(t, root.Rename(s.pending(), stateFile))
+		}
+		if step == 4 {
+			must(t, root.WriteFile(filepath.Join(v, "foreign"), []byte("owner"), 0600))
+		}
+		root.Close()
+		reopened := r.manager.Managed()
+		reopened.approvals = r.approvals
+		i = reopened.Recover(t.Context())
+		if step == 4 {
+			expect(t, i, RecoveryRequired)
+			if _, err := os.Stat(filepath.Join(r.manager.dir, "xray", v, "foreign")); err != nil {
+				t.Fatal("foreign object removed")
+			}
+			continue
+		}
+		expect(t, i, "")
+		expect(t, reopened.Recover(t.Context()), "")
+		snap, i := reopened.Installed(t.Context(), Xray)
+		expect(t, i, "")
+		if (snap.Revision == 1) != (step == 3) {
+			t.Fatal("wrong crash recovery result")
+		}
+	}
+}
+
+func TestManagedZipLimits(t *testing.T) {
+	p, _ := provider(Xray)
+	exe := entry{"xray.exe", peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700}
+	for _, name := range []string{"/bad", "C:/bad", "//unc/bad", "../bad", "a:b", "aux.txt", "lpt1.dat", "dir./bad", "name ", "XRAY.EXE", "data.dll", "dir\\name", "xray.exe/note", "bad.cmd"} {
+		b := makeZip(t, exe, entry{name, []byte("bad"), 0600})
+		z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		if err == nil {
+			if _, i := inspectManaged(z.File, p, "1.0.0"); i.Code == "" {
+				t.Fatal("unsafe ZIP accepted")
+			}
+		}
+	}
+	b := makeZip(t, exe)
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	must(t, err)
+	for _, size := range []uint64{maxEntry + 1, z.File[0].CompressedSize64*200 + 1} {
+		z.File[0].UncompressedSize64 = size
+		_, i := inspectManaged(z.File, p, "1.0.0")
+		expect(t, i, TooLarge)
+	}
+	_, i := inspectManaged(make([]*zip.File, maxEntries+1), p, "1.0.0")
+	expect(t, i, TooLarge)
+	b[30] ^= 1
+	if centralOK(bytes.NewReader(b), int64(len(b))) {
+		t.Fatal("local name substitution")
+	}
+	for _, data := range [][]byte{
+		makeZip(t, entry{"sub/xray.exe", exe.data, 0700}),
+		makeZip(t, entry{"xray.exe", peFixture(t, pe.IMAGE_FILE_MACHINE_I386), 0700}),
+		makeZip(t, exe, entry{"link", nil, os.ModeSymlink}),
+	} {
+		r := manager(t).Managed()
+		o := serveManaged(t, r, Xray, "1.0.0", data)
+		if _, i := r.Install(t.Context(), o, nil); i.Code == "" {
+			t.Fatal("invalid binary accepted")
+		}
+	}
+}

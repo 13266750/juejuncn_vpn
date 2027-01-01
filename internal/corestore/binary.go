@@ -35,15 +35,23 @@ func executable(f *os.File, size int64) bool {
 		binary.Read(in, le, &optional) != nil || optional.Magic != 0x20b || optional.AddressOfEntryPoint == 0 {
 		return false
 	}
+	headers := offset + 4 + int64(binary.Size(header)) + int64(header.SizeOfOptionalHeader) + int64(header.NumberOfSections)*40
+	if int64(optional.SizeOfHeaders) < headers || int64(optional.SizeOfHeaders) > size ||
+		optional.AddressOfEntryPoint >= optional.SizeOfImage {
+		return false
+	}
 	entry := false
 	for range header.NumberOfSections {
 		var section pe.SectionHeader32
 		if binary.Read(in, le, &section) != nil ||
-			int64(section.PointerToRawData)+int64(section.SizeOfRawData) > size {
+			int64(section.PointerToRawData)+int64(section.SizeOfRawData) > size ||
+			section.SizeOfRawData != 0 && section.PointerToRawData < optional.SizeOfHeaders ||
+			uint64(section.VirtualAddress)+uint64(section.VirtualSize) > uint64(optional.SizeOfImage) {
 			return false
 		}
 		if section.Characteristics&pe.IMAGE_SCN_MEM_EXECUTE != 0 &&
 			optional.AddressOfEntryPoint >= section.VirtualAddress &&
+			optional.AddressOfEntryPoint-section.VirtualAddress < section.VirtualSize &&
 			optional.AddressOfEntryPoint-section.VirtualAddress < section.SizeOfRawData {
 			entry = true
 		}

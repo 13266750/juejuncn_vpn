@@ -180,6 +180,9 @@ func extractFile(ctx context.Context, f *zip.File, dest *os.Root, name string, b
 			if remaining != 0 {
 				return issue(InvalidArchive)
 			}
+			if err := out.Sync(); err != nil {
+				return storage(err)
+			}
 			return storage(out.Close())
 		}
 	}

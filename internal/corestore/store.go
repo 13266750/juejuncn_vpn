@@ -59,7 +59,14 @@ func newStage(root *os.Root) (stage, Issue) {
 	if err := root.Mkdir(dir, 0700); err != nil {
 		return stage{}, storage(err)
 	}
-	info, err := root.Lstat(dir)
+	// Stat the opened directory so Windows captures the file ID before
+	// any callback can replace its name.
+	d, err := root.Open(dir)
+	if err != nil {
+		return stage{}, storage(err)
+	}
+	info, err := d.Stat()
+	d.Close()
 	if err != nil || local.CheckPrivate(filepath.Join(root.Name(), dir), true) != nil {
 		if root.Remove(dir) != nil {
 			return stage{}, issue(CleanupFailed)

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 )
@@ -29,12 +30,16 @@ func (m *Manager) download(ctx context.Context, r Release, dst *os.File, report 
 		return i
 	}
 	defer res.Body.Close()
-	if res.ContentLength >= 0 && res.ContentLength != r.Size {
+	return copyAsset(ctx, res, dst, r.Size, want, report)
+}
+
+func copyAsset(ctx context.Context, res *http.Response, dst *os.File, size int64, want []byte, report notify) Issue {
+	if res.ContentLength >= 0 && res.ContentLength != size {
 		return issue(InvalidSize)
 	}
 	sum := sha256.New()
 	var done int64
-	body := io.LimitReader(res.Body, r.Size+1)
+	body := io.LimitReader(res.Body, size+1)
 	buf := make([]byte, 128<<10)
 	for {
 		if ctx.Err() != nil {
@@ -43,7 +48,7 @@ func (m *Manager) download(ctx context.Context, r Release, dst *os.File, report 
 		n, err := body.Read(buf)
 		if n > 0 {
 			done += int64(n)
-			if done > r.Size {
+			if done > size {
 				return issue(InvalidSize)
 			}
 			if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
@@ -66,7 +71,7 @@ func (m *Manager) download(ctx context.Context, r Release, dst *os.File, report 
 		return interrupted(ctx)
 	}
 	report(Verifying, done)
-	if done != r.Size {
+	if done != size {
 		return issue(InvalidSize)
 	}
 	if want != nil && !bytes.Equal(want, sum.Sum(nil)) {

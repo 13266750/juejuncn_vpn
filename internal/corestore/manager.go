@@ -1,5 +1,5 @@
-// Package corestore manages complete Windows x64 Throne releases. It does not
-// start processes, select a version implicitly or manage Throne's user data.
+// Package corestore manages official Windows x64 packages. Manager.Managed
+// isolates the two managed namespaces from the legacy host API.
 package corestore
 
 import (
