@@ -30,6 +30,7 @@ func TestM1RealStore(t *testing.T) {
 	}
 	vm, i := corestore.OpenM1VM()
 	vmOK(t, "isolated_root", i)
+	vm.ConfigureTestAssets(t)
 	vmOK(t, "recover", vm.Recover(t.Context()))
 	for _, k := range []corestore.Kind{corestore.SingBox, corestore.Xray} {
 		t.Run(string(k), func(t *testing.T) { acceptStore(t, vm, k) })
