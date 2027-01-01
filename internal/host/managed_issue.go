@@ -8,6 +8,17 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/local"
 )
 
+type Issue struct {
+	Code         string `json:"code"`
+	Detail       string `json:"detail"`
+	Status       int    `json:"status"`
+	Retryable    bool   `json:"retryable"`
+	Hint         string `json:"hint"`
+	Cause        string `json:"cause,omitempty"`
+	OpenSettings bool   `json:"openSettings,omitempty"`
+	ConfirmExit  bool   `json:"confirmExit,omitempty"`
+}
+
 // Only fixed codes and local text leave the managed boundary. In particular
 // never forward a parser field, URL, hook error or backend diagnostic.
 func managedIssue(code string) Issue {

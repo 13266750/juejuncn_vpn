@@ -38,8 +38,8 @@ func TestPathsAndProtection(t *testing.T) {
 			t.Fatal("layout")
 		}
 	}
-	if _, err := os.Stat(filepath.Join(d.Data, "config")); !os.IsNotExist(err) {
-		t.Fatal("upstream owns config")
+	if filepath.Base(d.Data) != "managed" {
+		t.Fatal("unexpected managed directory")
 	}
 	if (Dirs{UI: "relative", State: d.State, Data: d.Data}).Ensure() != ErrUnsafe {
 		t.Fatal("relative path")
@@ -77,7 +77,7 @@ func TestXDG(t *testing.T) {
 		}
 		return ""
 	})
-	if d.UI != filepath.Join(config, appDir) || d.State != filepath.Join(home, ".local/state", appDir) || d.Data != filepath.Join(home, ".local/share", appDir, "throne") {
+	if d.UI != filepath.Join(config, appDir) || d.State != filepath.Join(home, ".local/state", appDir) || d.Data != filepath.Join(home, ".local/share", appDir, "managed") {
 		t.Fatal("XDG layout")
 	}
 }

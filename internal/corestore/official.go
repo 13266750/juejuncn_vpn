@@ -182,8 +182,7 @@ func (r *Registry) offer(p Provider, g remoteRelease) (Offer, Issue) {
 	return o, Issue{}
 }
 
-// Keep the managed window independent of the legacy feed. Asset-rich pages
-// can span several MiB each and share a single one-minute deadline.
+// Asset-rich pages can span several MiB each and share a one-minute deadline.
 const (
 	officialPageSize = 20
 	officialMaxPages = 2

@@ -3,17 +3,13 @@ package corestore
 import (
 	"archive/zip"
 	"bytes"
-	"context"
-	"crypto/sha256"
 	"debug/pe"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -62,14 +58,6 @@ type entry struct {
 	mode os.FileMode
 }
 
-func pair(t *testing.T, prefix string) []entry {
-	t.Helper()
-	return []entry{
-		{prefix + mainName, peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700},
-		{prefix + coreName, peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700},
-	}
-}
-
 func makeZip(t *testing.T, entries ...entry) []byte {
 	t.Helper()
 	b := new(bytes.Buffer)
@@ -84,21 +72,6 @@ func makeZip(t *testing.T, entries ...entry) []byte {
 	}
 	must(t, z.Close())
 	return b.Bytes()
-}
-
-func fixture(t *testing.T) []byte {
-	t.Helper()
-	return makeZip(t, append(pair(t, "Throne/"),
-		entry{"Throne/", nil, os.ModeDir | 0700},
-		entry{"Throne/plugins/data", []byte("plugin"), 0600},
-		entry{"notes", []byte("release"), 0600})...)
-}
-
-func release(tag string, data []byte) githubRelease {
-	sum := sha256.Sum256(data)
-	return githubRelease{Tag: tag, Name: "Throne " + tag, Assets: []githubAsset{
-		{Name: "Throne-" + tag + "-windows64.zip", Size: int64(len(data)), Digest: "sha256:" + hex.EncodeToString(sum[:])},
-	}}
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -117,23 +90,6 @@ func apiResponse(t *testing.T, v any) *http.Response {
 	return response(200, data)
 }
 
-func serve(t *testing.T, m *Manager, tag string, data []byte) {
-	t.Helper()
-	g := release(tag, data)
-	m.api.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
-		if req.Method != "GET" || req.URL.String() != releasesURL+"/tags/"+tag || req.UserAgent() == "" {
-			t.Fatal("unexpected release request")
-		}
-		return apiResponse(t, g), nil
-	})
-	m.assets.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
-		if req.Method != "GET" || req.URL.String() != assetURL(tag, g.Assets[0].Name) || req.UserAgent() == "" {
-			t.Fatal("unexpected asset request")
-		}
-		return response(200, data), nil
-	})
-}
-
 func manager(t *testing.T) *Manager {
 	t.Helper()
 	parent := t.TempDir()
@@ -141,12 +97,6 @@ func manager(t *testing.T) *Manager {
 	must(t, os.Mkdir(app, 0700))
 	m, i := New(app)
 	expect(t, i, "")
-	offline := roundTrip(func(*http.Request) (*http.Response, error) {
-		t.Fatal("unexpected network request")
-		return nil, context.Canceled
-	})
-	m.api.Transport = offline
-	m.assets.Transport = offline
 	t.Cleanup(func() {
 		for dir, want := range map[string]string{parent: "app", app: "cores"} {
 			entries, err := os.ReadDir(dir)
@@ -167,42 +117,5 @@ func clean(t *testing.T, m *Manager) {
 	entries, err := os.ReadDir(filepath.Join(m.dir, staging))
 	if !os.IsNotExist(err) && (err != nil || len(entries) != 0) {
 		t.Fatal("leftover staging entries")
-	}
-}
-
-func read(t *testing.T, path string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	must(t, err)
-	return data
-}
-
-func install(t *testing.T, m *Manager, tag string) InstalledCore {
-	t.Helper()
-	serve(t, m, tag, fixture(t))
-	core, i := m.Install(t.Context(), tag, nil)
-	expect(t, i, "")
-	clean(t, m)
-	return core
-}
-
-func noFiles(t *testing.T, m *Manager, version string) {
-	t.Helper()
-	for _, p := range []string{version, filepath.Join(downloads, version), stateFile} {
-		if _, err := os.Lstat(filepath.Join(m.dir, p)); !os.IsNotExist(err) {
-			t.Error("failed job left published files")
-		}
-	}
-	clean(t, m)
-}
-
-func checkPrivateDTO(t *testing.T, value any) {
-	t.Helper()
-	data, err := json.Marshal(value)
-	must(t, err)
-	for _, s := range []string{"digest", "sha256", "path", "programdir", "https:"} {
-		if strings.Contains(strings.ToLower(string(data)), s) {
-			t.Error("private data in public DTO")
-		}
 	}
 }

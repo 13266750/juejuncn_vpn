@@ -18,7 +18,7 @@ func TestArchiveSealAndNonReplacingPublish(t *testing.T) {
 	if ensurePrivate(dir) != nil {
 		t.Fatal("fixture")
 	}
-	path := filepath.Join(dir, "test.thrbackup")
+	path := filepath.Join(dir, "test.archive")
 	marker := make([]byte, 13)
 	rand.Read(marker)
 	for _, mode := range []string{"empty", "size", "collision", "saved"} {
@@ -88,7 +88,7 @@ func TestArchivePrivateCreation(t *testing.T) {
 		t.Fatal("open dir")
 	}
 	defer f.Close()
-	path := filepath.Join(dir, "fixture.thrbackup")
+	path := filepath.Join(dir, "fixture.archive")
 	if !plainPath(path) || !validArchiveName(path) {
 		t.Fatal("not plain")
 	}

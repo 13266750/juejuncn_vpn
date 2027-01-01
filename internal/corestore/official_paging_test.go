@@ -22,7 +22,7 @@ func TestOfficialLargeReleasePages(t *testing.T) {
 		{Xray, 108000, []string{"26.12.31", "26.12.22", "26.11.9"}},
 	} {
 		t.Run(string(tc.kind), func(t *testing.T) {
-			m := manager(t)
+			r := manager(t).Managed()
 			p, _ := provider(tc.kind)
 			type row struct {
 				remoteRelease
@@ -51,7 +51,7 @@ func TestOfficialLargeReleasePages(t *testing.T) {
 			if len(decoded) > 8<<20 || len(decoded) < 2<<20 {
 				t.Fatal("invalid release size fixture")
 			}
-			loopback(t, m, func(w http.ResponseWriter, req *http.Request) {
+			loopback(t, r, func(w http.ResponseWriter, req *http.Request) {
 				if req.URL.Path != "/repos/"+p.repo+"/releases" || req.URL.RawQuery != "per_page=20" || req.Header.Get("Accept-Encoding") != "gzip" {
 					t.Error("unexpected release page or encoding")
 					w.WriteHeader(http.StatusBadRequest)
@@ -62,8 +62,6 @@ func TestOfficialLargeReleasePages(t *testing.T) {
 				_, _ = z.Write(decoded)
 				_ = z.Close()
 			})
-			r := m.Managed()
-			r.api.Transport = m.api.Transport
 			got, i := r.Available(t.Context(), tc.kind)
 			expect(t, i, "")
 			if got.Truncated || len(got.Items) != len(tc.versions) {

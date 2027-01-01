@@ -1,10 +1,10 @@
 # Windows 验收辅助脚本
 
-配合[手册 26](../../docs/26-真机与隔离环境验收执行手册.md)和[文档 24 的取证模板](../../docs/24-M5-回归与发布评审报告.md)使用。以下命令在可信工作副本根目录、64 位 Windows PowerShell 5.1 普通用户会话执行。先核实本地命令来源及已安装的 Go 依赖，必要时在准备阶段预热缓存。Go 测试可编译临时文件、使用缓存或下载依赖。只读指不更改系统网络、登录项或应用数据。
+自管客户端按[设计文档第 9 节](../../docs/47-自管内核客户端架构设计.md)核对验收范围。以下命令在可信工作副本根目录、64 位 Windows PowerShell 5.1 普通用户会话执行。先核实本地命令来源及已安装的 Go 依赖，必要时在准备阶段预热缓存。Go 测试可编译临时文件、使用缓存或下载依赖。只读指不更改系统网络、登录项或应用数据。
 
 | 入口 | 行为 | 退出码 |
 | --- | --- | --- |
-| `Get-AcceptanceEnv.ps1` | 启动前只读检查，默认只发现 Throne，另行授权后才执行两个诊断命令 | 0 具备继续核对的条件，1 有阻断或无法判断 |
+| `Get-AcceptanceEnv.ps1` | 启动前只读检查环境、进程与待恢复记录，不查找或运行外部客户端 | 0 具备继续核对的条件，1 有阻断或无法判断 |
 | `Invoke-RealSysproxyRoundTrip.ps1 -ReadOnly` | 只运行现有 `TestWindowsRealPreflight` | 0 PASS，1 FAIL，2 SKIP |
 | `Invoke-RealSysproxyRoundTrip.ps1` | **输入确认词后短暂写入当前用户 WinINet**，使用项目原有真实测试恢复并读回 | 0 PASS，1 FAIL，2 SKIP 或未确认 |
 | `Collect-AcceptanceEvidence.ps1 -Preview` | 只预览脱敏 Markdown，不执行任何测试 | 0 成功，1 拒绝或失败 |
@@ -19,16 +19,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance\Get-Acc
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance\Invoke-RealSysproxyRoundTrip.ps1 -ReadOnly
 ```
 
-预检识别 Windows 11 x64、WebView2 注册和对应运行文件、Go 1.26.x、Node 24、Wails CLI 3.0.0、Git、GitHub CLI。它只报同名进程是否存在，不判断归属。恢复检查只看 UI 事务文件或测试保留目录是否存在，不读取内容。已有实例、记录、检查异常时先按[恢复指南](../../docs/22-M5-故障恢复指南.md)核对。不可按进程名结束任务。
+预检识别 Windows 11 x64、WebView2 注册和对应运行文件、Go 1.26.x、Node 24、Wails CLI 3.0.0、Git、GitHub CLI。只报告本应用、新内核和旧客户端同名进程是否存在，不判断归属。恢复检查只看代理和 TUN 事务文件或测试保留目录是否存在，不读取内容。遇到实例、恢复记录或检查异常时先核对现有环境和设置页的恢复状态。不可按进程名结束任务。
 
-标准目录只搜索系统程序目录、其 x86 对应目录和用户本地 Programs 下的 Throne 安装。已由执行者核准唯一候选来源、版本、完整性、目录归属和隔离数据后，可加 `-ProbeThrone`。多个候选或非标准安装时，另传 `-ThronePath`，值为可信 `Throne.exe` 的本地绝对路径。不要从下载目录盲选同名文件。脚本检查配套文件和路径，无法鉴定发行者身份。
-
-```powershell
-# 仅在隔离账户使用。这里的变量仅在本机填写，不把值放入证据。
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\acceptance\Get-AcceptanceEnv.ps1 -ProbeThrone -ThronePath $verifiedThroneExe
-```
-
-两个诊断使用与宿主相同的数据目录和管理监听参数，只产生退出码、版本是否匹配、实例是否空闲和健康类别。不会启动守护进程、读取认证文件或回显原始输出。预启动要求 `--check` 无失败和警告、版本匹配、实例空闲。此时 `--health` 返回 2（无应答）符合未启动预期。**已启动时**要在 GUI 诊断页核实认证、健康、核心和代次，不能将预检退出 0 当作已就绪。
+预检成功只代表可以继续核对隔离条件。内核版本审批、启动就绪和系统接入须分别验收，当前生产审批表为空。
 
 ## 2. 真实代理测试只在获准的隔离环境执行
 

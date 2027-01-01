@@ -238,7 +238,7 @@ func TestManagedStorageRejectsUnownedFiles(t *testing.T) {
 
 func TestManagedOpenAndRevisionRetention(t *testing.T) {
 	app := filepath.Join(t.TempDir(), "app")
-	dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "throne")}
+	dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}
 	manager, issue := corestore.New(t.TempDir())
 	if issue.Code != "" {
 		t.Fatal("failed to create empty registry")
@@ -247,7 +247,7 @@ func TestManagedOpenAndRevisionRetention(t *testing.T) {
 	m, p := OpenManaged(dirs, manager.Managed(), options)
 	assertManaged(t, p, "")
 	defer m.Close()
-	if _, err := os.Stat(dirs.Data); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(app, "throne")); !os.IsNotExist(err) {
 		t.Fatal("touched legacy data directory")
 	}
 	other, p := OpenManaged(dirs, manager.Managed(), options)

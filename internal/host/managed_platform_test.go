@@ -176,7 +176,7 @@ func TestManagedOpenProxyFirst(t *testing.T) {
 	for _, mode := range []string{"healthy", "missing registry", "damaged catalog"} {
 		t.Run(mode, func(t *testing.T) {
 			app := filepath.Join(t.TempDir(), "app")
-			dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "throne")}
+			dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}
 			manager, e := corestore.New(t.TempDir())
 			if e.Code != "" {
 				t.Fatal("test registry")
@@ -234,7 +234,7 @@ func TestManagedOpenProxyFirst(t *testing.T) {
 
 func TestManagedOpenProxyLegacyJournal(t *testing.T) {
 	app := filepath.Join(t.TempDir(), "app")
-	dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "throne")}
+	dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}
 	if local.EnsurePrivateDir(app) != nil || local.EnsurePrivateDir(dirs.State) != nil {
 		t.Fatal("private test directories")
 	}

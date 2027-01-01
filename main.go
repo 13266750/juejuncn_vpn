@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 
+	"github.com/13266750/juejuncn_vpn/internal/corestore"
 	"github.com/13266750/juejuncn_vpn/internal/host"
 	"github.com/13266750/juejuncn_vpn/internal/local"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -42,7 +44,6 @@ func run() error {
 		return err
 	}
 	var window atomic.Pointer[application.WebviewWindow]
-	var service *host.Service
 	var allowQuit atomic.Bool
 	activate := func() {
 		if w := window.Load(); w != nil {
@@ -53,8 +54,9 @@ func run() error {
 			w.Focus()
 		}
 	}
+	var service *host.ManagedService
 	requestExit := func() {
-		if p := service.Exit(); p.Code != "" {
+		if service == nil || host.CloseDesktop(service) != nil {
 			activate()
 		}
 	}
@@ -78,29 +80,32 @@ func run() error {
 			return false
 		},
 	})
-	service, err = host.Open(dirs, host.Desktop{
-		Pick: func() (string, error) {
-			return app.Dialog.OpenFile().AttachToWindow(window.Load()).SetTitle("选择完整安装中的 Throne 主程序").
-				CanChooseFiles(true).CanChooseDirectories(false).TreatsFilePackagesAsDirectories(true).PromptForSingleSelection()
-		},
-		SaveBackup: func() (string, error) {
-			return app.Dialog.SaveFile().AttachToWindow(window.Load()).SetMessage("请选择新的备份文件名，妥善保管敏感归档。").
-				SetFilename("Throne.thrbackup").AddFilter("Throne 备份", "*.thrbackup").PromptForSingleSelection()
-		},
-		OpenRestore: func() (string, error) {
-			return app.Dialog.OpenFile().AttachToWindow(window.Load()).SetTitle("选择可信的 Throne 备份").
-				CanChooseFiles(true).CanChooseDirectories(false).ResolvesAliases(false).
-				AddFilter("Throne 备份", "*.thrbackup").PromptForSingleSelection()
-		},
-		Quit: func() { allowQuit.Store(true); app.Quit() },
-	})
-	// The independent local lock is authoritative even if native IPC is unavailable.
-	if err != nil {
+	var registry *corestore.Registry
+	// The current release providers only describe Windows x64 binaries.
+	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
+		if manager, p := corestore.NewForExecutable(); p.Code == "" {
+			registry = manager.Managed()
+		}
+	}
+	coordinator, problem := host.OpenManaged(dirs, registry, host.ManagedOptions{})
+	switch problem.Code {
+	case "":
+	case "busy":
+		return local.ErrLocked
+	case "unsafe_path":
+		return local.ErrUnsafe
+	default:
+		return local.ErrUnavailable
+	}
+	defer coordinator.Close()
+	if err := local.EnsurePrivateDir(dirs.UI); err != nil {
 		return err
 	}
+	service = host.NewManagedService(coordinator, func() {
+		allowQuit.Store(true)
+		app.Quit()
+	})
 	app.RegisterService(application.NewService(service))
-	managed := host.NewManagedService(service, host.ManagedOptions{})
-	app.RegisterService(application.NewService(managed))
 	w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: title, URL: "/", Width: 1080, Height: 780, MinWidth: 380, MinHeight: 520,
 		DefaultContextMenuDisabled: true, ZoomControlEnabled: true,

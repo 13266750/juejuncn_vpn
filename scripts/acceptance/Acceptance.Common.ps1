@@ -36,13 +36,14 @@ function Get-SessionBaseline {
     if (!$local) { throw 'local_data_unavailable' }
     $root = Join-Path $local 'juejuncn_vpn'
     $journal = Join-Path $root 'state\proxy-transaction.json'
+    $tunJournal = Join-Path $root 'state\tun-transaction.json'
     $pending = Join-Path $projectRoot 'bin\sysproxyreal'
-    $processes = @(Get-Process | Where-Object { $_.ProcessName -in 'juejuncn_vpn','Throne','ThroneCore','smoke' })
+    $processes = @(Get-Process | Where-Object { $_.ProcessName -in 'juejuncn_vpn','smoke','sing-box','xray','Throne','ThroneCore' })
     [pscustomobject]@{
         ClientFound = ($processes.Count -gt 0)
         Pending = (!(Test-LocalPath $journal -AllowMissing) -or (Test-Path -LiteralPath $journal) -or
+            !(Test-LocalPath $tunJournal -AllowMissing) -or (Test-Path -LiteralPath $tunJournal) -or
             !(Test-LocalPath $pending -AllowMissing) -or (Test-Path -LiteralPath $pending))
-        DataDir = Join-Path $root 'throne'
     }
 }
 

@@ -81,7 +81,7 @@ func (r *Registry) Install(ctx context.Context, o Offer, progress func(Progress)
 	if _, i := r.validateOffer(o); i.Code != "" {
 		return out, i
 	}
-	report := reporter(Release{Version: o.Version, Size: o.Size}, progress)
+	report := reporter(o, progress)
 	result := r.write(o.Kind, func(root *os.Root) (result Issue) {
 		before, i := beforeWrite(ctx, root, o.Kind)
 		if i.Code != "" {

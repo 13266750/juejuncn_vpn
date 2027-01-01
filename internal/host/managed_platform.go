@@ -10,6 +10,33 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/platform/tun"
 )
 
+type loginManager interface {
+	Status() (autostart.State, autostart.Issue)
+	Enable() (autostart.State, autostart.Issue)
+	Disable() (autostart.State, autostart.Issue)
+}
+
+type AutostartState struct {
+	Present bool `json:"present"`
+	Enabled bool `json:"enabled"`
+}
+
+func loginView(v autostart.State, p autostart.Issue) (AutostartState, Issue) {
+	state := AutostartState(v)
+	if p.Code == "" {
+		return state, Issue{}
+	}
+	switch p.Code {
+	case autostart.InvalidExecutable, autostart.ReadFailed, autostart.RegisterFailed, autostart.UnregisterFailed,
+		autostart.ExternalChange, autostart.ReadbackFailed, autostart.UnsupportedPlatform:
+	default:
+		p.Code = autostart.ReadFailed
+	}
+	return state, Issue{Code: string(p.Code), Hint: p.LocalHint(), OpenSettings: p.Code == autostart.ExternalChange}
+}
+
+type nativeProxy struct{ *sysproxy.Manager }
+
 // Keep the opaque plan and its platform snapshot entirely inside Go.
 type checkedTakeover func(func() bool) (sysproxy.State, sysproxy.Issue)
 

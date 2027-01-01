@@ -4,34 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"os"
-	"strings"
 )
-
-func (m *Manager) download(ctx context.Context, r Release, dst *os.File, report notify) Issue {
-	var want []byte
-	if r.digest != "" {
-		encoded, ok := strings.CutPrefix(r.digest, "sha256:")
-		if !ok || len(encoded) != sha256.Size*2 {
-			return issue(InvalidRelease)
-		}
-		var err error
-		if want, err = hex.DecodeString(encoded); err != nil {
-			return issue(InvalidRelease)
-		}
-	}
-	report(Downloading, 0)
-	res, i := request(ctx, m.assets, assetURL(r.Tag, r.AssetName), false)
-	if i.Code != "" {
-		return i
-	}
-	defer res.Body.Close()
-	return copyAsset(ctx, res, dst, r.Size, want, report)
-}
 
 func copyAsset(ctx context.Context, res *http.Response, dst *os.File, size int64, want []byte, report notify) Issue {
 	if res.ContentLength >= 0 && res.ContentLength != size {

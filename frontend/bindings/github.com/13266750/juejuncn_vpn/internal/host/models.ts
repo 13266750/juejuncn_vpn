@@ -6,71 +6,6 @@ export interface AutostartState {
     "enabled": boolean;
 }
 
-export interface BackupPart {
-    "id": string;
-    "name": string;
-    "description": string;
-    "sensitive": boolean;
-}
-
-export interface BackupResult {
-    "saved": boolean;
-    "verified": boolean;
-    "sizeBytes": number;
-    "parts": string[] | null;
-    "cleanup": Issue;
-    "fileCleanup": Issue;
-}
-
-export interface BusinessSnapshot {
-    "ready": boolean;
-    "stale": boolean;
-    "revision": number;
-    "changed": Revisions;
-    "node": Node;
-    "groups": Group[] | null;
-    "profiles": Profile[] | null;
-    "jobs": Job[] | null;
-    "sampling": boolean;
-    "sample": Sample | null;
-}
-
-export interface Candidate {
-    "index": number;
-    "source": string;
-}
-
-/**
- * Null means read failed. [] means that emptiness was verified.
- */
-export interface Catalog {
-    "groups": Group[] | null;
-    "profiles": Profile[] | null;
-    "node": Node | null;
-}
-
-export interface Change {
-    "created": boolean;
-    "group"?: Group | null;
-    "updates"?: Update[] | null;
-    "import"?: ImportReport | null;
-    "impact"?: Impact | null;
-    "removedIds"?: number[] | null;
-    "current"?: Catalog | null;
-    "readback": Issue;
-}
-
-export interface Connection {
-    "id": string;
-    "createdAtMs": number;
-    "closedAtMs": number;
-    "network": string;
-    "protocol": string;
-    "upBytes": number;
-    "downBytes": number;
-    "rates": Rates;
-}
-
 export interface ConnectionPage {
     "status": SampleStatus;
     "offset": number;
@@ -87,67 +22,10 @@ export interface ConnectionView {
     "download": string;
 }
 
-export interface Connections {
-    "running": boolean;
-    "updatedAtMs": number;
-    "mayBeStale": boolean;
-    "atLimit": boolean;
-    "items": Connection[] | null;
-}
-
 export interface CoreCapabilities {
     "verified": boolean;
     "observation": boolean;
     "tun": boolean;
-}
-
-/**
- * Explicit DTOs keep installation paths and private release metadata out of
- * Wails even if the storage types change.
- */
-export interface CoreInstalled {
-    "version": string;
-    "tag": string;
-    "assetName": string;
-    "size": number;
-    "installedAt": string;
-    "active": boolean;
-    "supported": boolean;
-    "verifiedBaseline": boolean;
-}
-
-export interface CoreRelease {
-    "tag": string;
-    "version": string;
-    "name": string;
-    "publishedAt": string;
-    "assetName": string;
-    "size": number;
-    "supported": boolean;
-    "verifiedBaseline": boolean;
-}
-
-export interface CoreSelection {
-    "activeVersion": string;
-    "verifiedBaseline": boolean;
-}
-
-export interface CoreSnapshot {
-    "supported": boolean;
-    "activeVersion": string;
-    "activeValid": boolean;
-    "installed": CoreInstalled[] | null;
-    "issue": Issue;
-}
-
-export interface CoreTransfer {
-    "active": boolean;
-    "tag": string;
-    "version": string;
-    "phase": string;
-    "doneBytes": number;
-    "totalBytes": number;
-    "issue": Issue;
 }
 
 export interface DiagnosticView {
@@ -155,51 +33,6 @@ export interface DiagnosticView {
     "catalogOpen": boolean;
     "registryOpen": boolean;
     "logsAvailable": boolean;
-}
-
-export interface Entry {
-    "at": string;
-    "operation": string;
-    "elapsedMs": number;
-    "version": string;
-    "result": Issue;
-}
-
-export interface Filter {
-    "groupId"?: number | null;
-    "ids"?: number[] | null;
-    "name"?: string;
-}
-
-export interface GeoAsset {
-    "name": string;
-    "present": boolean;
-    "sizeBytes": number;
-    "updatedAtSec": number;
-}
-
-export interface GeoChange {
-    "downloading": boolean;
-    "files": GeoFileResult[] | null;
-    "current": GeoAsset[] | null;
-    "readback": Issue;
-}
-
-export interface GeoFileResult {
-    "name": string;
-    "state": string;
-    "issue": Issue;
-}
-
-export interface Group {
-    "id": number;
-    "name": string;
-    "subscription": boolean;
-    "archived": boolean;
-    "profileCount": number;
-    "updatedAtSec": number;
-    "routeId": number;
-    "importRoute": boolean;
 }
 
 export interface GroupInput {
@@ -220,18 +53,6 @@ export interface GroupView {
     "label": string;
     "selected": string;
     "members": string[] | null;
-}
-
-export interface Impact {
-    "generation": string;
-    "deleteGroup": boolean;
-    "groupId": number;
-    "profileIds": number[] | null;
-    "routeId": number;
-    "importRoute": boolean;
-    "runningId": number;
-    "stopsRunning": boolean;
-    "mayAffectRoutes": boolean;
 }
 
 export interface ImportDelta {
@@ -265,66 +86,11 @@ export interface ImportPreview {
     "groups": GroupView[] | null;
 }
 
-export interface ImportReport {
-    "groupId": number;
-    "queued": boolean;
-    "imported": number;
-    "failed": number;
-    "warned": number;
-}
-
 export interface InstalledView {
     "version": string;
     "size": string;
     "installedAt": string;
     "capabilities": CoreCapabilities;
-}
-
-/**
- * These types and the business views form the WebView contract. No paths, raw errors,
- * launch arguments, SDK objects or arbitrary health/check output cross it.
- */
-export interface Issue {
-    "code": string;
-    "detail": string;
-    "status": number;
-    "retryable": boolean;
-    "hint": string;
-    "cause"?: string;
-    "retry"?: boolean;
-    "openSettings"?: boolean;
-    "confirmExit"?: boolean;
-}
-
-export interface Job {
-    "id": number;
-    "kind": string;
-    "state": string;
-    "profileIds": number[] | null;
-    "startedAtSec": number;
-    "finishedAtSec": number;
-    "results"?: Profile[] | null;
-}
-
-export interface LiveStats {
-    "proxy": Rates;
-    "direct": Rates;
-    "sampledAtSec": number;
-}
-
-export interface LogLine {
-    "seq": number;
-    "timeSec": number;
-    "level": string;
-    "text": string;
-}
-
-export interface Logs {
-    "visible": boolean;
-    "lines": LogLine[] | null;
-    "dropped": number;
-    "evicted": number;
-    "more": boolean;
 }
 
 export interface ManagedCoreSnapshot {
@@ -392,24 +158,6 @@ export interface ManagedSettings {
     "observe": boolean;
 }
 
-/**
- * Explicit host projections. Structural conversions below fail to compile
- * if a business type grows a new (possibly private) field.
- */
-export interface Node {
-    "state": string;
-    "running": boolean;
-    "hasProfile": boolean;
-    "profileId": number;
-    "groupId": number;
-    "lastProfileId": number;
-    "routeId": number;
-    "tun": boolean;
-    "systemProxy": boolean;
-    "killSwitch": string;
-    "restartNeeded": boolean;
-}
-
 export interface NodeView {
     "id": string;
     "label": string;
@@ -433,19 +181,6 @@ export interface PlanPreview {
     "observation": ManagedIssue;
     "disconnect": boolean;
     "impact": string;
-}
-
-export interface Profile {
-    "id": number;
-    "groupId": number;
-    "name": string;
-    "type": string;
-    "running": boolean;
-    "latencyMs": number;
-    "latencyAtSec": number;
-    "latencyState": string;
-    "downloadBitsPerSec": number;
-    "uploadBitsPerSec": number;
 }
 
 export interface ProfileView {
@@ -472,26 +207,6 @@ export interface ProxyPlanView {
     "impact": string;
 }
 
-export interface ProxyState {
-    "scope": string;
-    "serviceCount": number;
-    "manual": boolean;
-    "hasBypass": boolean;
-    "preserveBypass": boolean;
-    "reversible": boolean;
-    "host"?: string;
-    "port"?: number;
-    "active": boolean;
-    "pending": boolean;
-    "phase"?: string;
-    "completed": number;
-}
-
-export interface Rates {
-    "upBytesPerSec": number;
-    "downBytesPerSec": number;
-}
-
 export interface ReleaseList {
     "kind": string;
     "expiresAt": string;
@@ -508,133 +223,11 @@ export interface ReleaseView {
     "blocked": ManagedIssue;
 }
 
-export interface RestoreArchive {
-    "platform": string;
-    "createdAt": string;
-    "parts": string[] | null;
-}
-
-export interface RestoreCancellation {
-    "restoreId": string;
-    "discarded": boolean;
-    "readback": Issue;
-}
-
-export interface RestoreChange {
-    "restoreId": string;
-    "state": string;
-    "dispatched": boolean;
-    "restored": string[] | null;
-    "skippedRules": number;
-    "restarting": boolean;
-    "needsVerification": boolean;
-    "readback": Issue;
-}
-
-export interface RestoreInspection {
-    "restoreId": string;
-    "state": string;
-    "sizeBytes": number;
-    "receivedBytes": number;
-    "archive"?: RestoreArchive | null;
-    "readback": Issue;
-}
-
-export interface RestoreProgress {
-    "restoreId": string;
-    "state": string;
-    "sizeBytes": number;
-    "receivedBytes": number;
-}
-
-export interface RestoreRecovery {
-    "state": string;
-    "outcome": string;
-    "writeBlocked": boolean;
-    "needsVerification": boolean;
-    "issue": Issue;
-}
-
-/**
- * A nil Data means that the call produced no publishable evidence. In
- * particular, an Issue does not imply that a mutation had no effect.
- */
-export interface Result<T> {
-    "generation": string;
-    "requestId": number;
-    "data": T | null;
-    "issue": Issue;
-}
-
-/**
- * An event already contains the resources re-read by Session.Events. Track
- * each topic's last revision so a slow UI poll cannot miss an invalidation.
- */
-export interface Revisions {
-    "status": number;
-    "groups": number;
-    "profiles": number;
-    "tests": number;
-    "routes": number;
-    "routeDetail": number;
-    "warp": number;
-    "settings": number;
-}
-
-export interface Route {
-    "id": number;
-    "name": string;
-    "kind": string;
-    "active": boolean;
-    "inUse": boolean;
-    "sourceGroupId": number;
-    "subscriptionManaged": boolean;
-    "remote": boolean;
-    "groupIds": number[] | null;
-}
-
-export interface RouteChange {
-    "current"?: RouteState | null;
-    "readback": Issue;
-}
-
-export interface RouteDNS {
-    "hasRemote": boolean;
-    "hasDirect": boolean;
-    "final": string;
-    "routing": boolean;
-    "fakeDns": boolean;
-}
-
-export interface RouteDetail {
-    "route": Route;
-    "ruleCount": number;
-    "disabledRules": number;
-    "customRules": number;
-    "simpleRules": number;
-    "endpointRules": number;
-    "otherRules": number;
-    "hasRaw": boolean;
-    "preventModifications": boolean;
-    "autoUpdate": boolean;
-    "remoteUpdatedAtSec": number;
-    "customDns": boolean;
-    "dns"?: RouteDNS | null;
-}
-
 export interface RoutePreview {
     "id": string;
     "expiresAt": string;
     "previousCount": number;
     "routes": RouteView;
-}
-
-export interface RouteState {
-    "routes": Route[] | null;
-    "node"?: Node | null;
-    "routeKnown": boolean;
-    "source": string;
-    "groupRouteId"?: number | null;
 }
 
 export interface RouteView {
@@ -698,18 +291,6 @@ export interface RuntimeView {
     "tunWarning": ManagedIssue;
 }
 
-export interface Sample {
-    "atSec": number;
-    "stale": boolean;
-    "live": LiveStats | null;
-    "liveIssue": Issue;
-    "connections": Connections | null;
-    "connectionsIssue": Issue;
-    "job": Job | null;
-    "profiles": Profile[] | null;
-    "testIssue": Issue;
-}
-
 export interface SampleStatus {
     "revision": number;
     "source": string;
@@ -725,73 +306,6 @@ export interface SelectionView {
     "version": string;
     "revision": number;
     "warning": ManagedIssue;
-}
-
-export interface Setting {
-    "key": string;
-    "kind": string;
-    "editable": boolean;
-    "effect": string;
-    "min": number;
-    "max": number;
-    "allowZero": boolean;
-    "options"?: string[] | null;
-    "valid": boolean;
-    "number"?: number | null;
-    "bool"?: boolean | null;
-    "choice"?: string;
-    "configured"?: boolean | null;
-}
-
-export interface SettingsChange {
-    "changed": string[] | null;
-    "restartNeeded": boolean;
-    "current": Setting[] | null;
-    "node"?: Node | null;
-    "readback": Issue;
-}
-
-export interface Snapshot {
-    "generation": string;
-    "phase": string;
-    "discovery": string;
-    "candidates": Candidate[] | null;
-    "updatedAt": string;
-    "stale": boolean;
-    "processAlive": boolean;
-    "apiReachable": boolean;
-    "coreAlive": boolean;
-    "nodeRunning": boolean;
-    "nodeState": string;
-    "profileId": string;
-    "version": string;
-    "coreVersion": string;
-    "headless": boolean;
-    "tunKnown": boolean;
-    "tunCapable": boolean;
-    "protectionCapable": boolean;
-    "tun": boolean;
-    "systemProxy": boolean;
-    "protection": string;
-    "restartNeeded": boolean;
-    "degraded": string;
-    "port": number;
-    "problem": Issue;
-    "notice": Issue;
-    "proxyWarning"?: Issue | null;
-    "proxy"?: ProxyState | null;
-    "backupWarning"?: Issue | null;
-    "restoreRecovery"?: RestoreRecovery | null;
-    "diagnostics": Entry[] | null;
-    "pending": string;
-    "canStart": boolean;
-    "canChoose": boolean;
-    "canStop": boolean;
-    "canRefresh": boolean;
-    "canCancel": boolean;
-    "canOperate": boolean;
-    "tunPrivilegeWarning": boolean;
-    "killSwitchPrivilegeWarning": boolean;
 }
 
 export interface SourceView {
@@ -828,12 +342,6 @@ export interface TestPlanView {
     "privacy": string;
 }
 
-export interface Traffic {
-    "fromSec": number;
-    "toSec": number;
-    "items": Usage[] | null;
-}
-
 export interface TrafficView {
     "status": SampleStatus;
     "uploadTotal": string;
@@ -855,11 +363,6 @@ export interface TransferView {
     "warning": ManagedIssue;
 }
 
-export interface TunChange {
-    "current"?: TunStatus | null;
-    "readback": Issue;
-}
-
 export interface TunPlanView {
     "id": string;
     "expiresAt": string;
@@ -869,21 +372,6 @@ export interface TunPlanView {
     "kind": string;
     "version": string;
     "impact": string;
-}
-
-export interface TunStatus {
-    "node": Node;
-    "headless": boolean;
-    "core": boolean;
-    "capability": string;
-    "conflict": boolean;
-    "enableIssue": Issue;
-    "active": boolean;
-    "degraded": string;
-    "killSwitchCapable": boolean;
-    "killSwitchError": string;
-    "tunPrivilegeWarning": boolean;
-    "killSwitchPrivilegeWarning": boolean;
 }
 
 export interface TunView {
@@ -896,20 +384,4 @@ export interface TunView {
     "kind": string;
     "version": string;
     "warning": ManagedIssue;
-}
-
-export interface Update {
-    "groupId": number;
-    "state": string;
-    "added": number;
-    "updated": number;
-    "removed": number;
-    "kept": number;
-    "issue": Issue;
-}
-
-export interface Usage {
-    "profileId": number;
-    "upBytes": number;
-    "downBytes": number;
 }

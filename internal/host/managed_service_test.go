@@ -3,23 +3,24 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/13266750/juejuncn_vpn/internal/catalog"
+	"github.com/13266750/juejuncn_vpn/internal/corestore"
 	"github.com/13266750/juejuncn_vpn/internal/engine"
 	"github.com/13266750/juejuncn_vpn/internal/local"
 	"github.com/13266750/juejuncn_vpn/internal/platform/sysproxy"
 )
 
 func boundService(m *ManagedCoordinator) *ManagedService {
-	s := &ManagedService{}
-	s.active.Store(m)
-	return s
+	return NewManagedService(m, nil)
 }
 func requestFor(s *ManagedService) ManagedRequest {
 	v := s.GetSnapshot().Data
@@ -41,19 +42,41 @@ func bindingError[T any](t *testing.T, result ManagedResult[T], want string) {
 	}
 }
 
+func assertLocked(t *testing.T, d local.Dirs) {
+	t.Helper()
+	l, err := local.Acquire(d.State)
+	if l != nil {
+		l.Close()
+	}
+	if !errors.Is(err, local.ErrLocked) {
+		t.Fatal("instance lock not held")
+	}
+}
+
+func openServiceFixture(t *testing.T, f *managedProxyFake) (*ManagedCoordinator, local.Dirs) {
+	t.Helper()
+	app := filepath.Join(t.TempDir(), "app")
+	dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}
+	manager, problem := corestore.New(t.TempDir())
+	if problem.Code != "" {
+		t.Fatal("test registry")
+	}
+	m, p := openManaged(dirs, manager.Managed(), ManagedOptions{}, managedPlatform{proxy: f})
+	assertManaged(t, p, "")
+	t.Cleanup(func() { m.Close() })
+	return m, dirs
+}
+
 func TestManagedServiceDesktopLease(t *testing.T) {
 	for _, native := range []bool{false, true} {
-		desktop, dirs, quits := fixture(t, &fakeSupervisor{})
 		platform := &managedProxyFake{}
-		desktop.platform.proxy = platform
-		s := NewManagedService(desktop, ManagedOptions{})
-		if _, err := os.Stat(filepath.Join(filepath.Dir(dirs.Data), "managed")); !os.IsNotExist(err) || desktop.ops.exclusive {
-			t.Fatal("eager managed open")
+		m, dirs := openServiceFixture(t, platform)
+		var quits atomic.Int32
+		s := NewManagedService(m, func() { quits.Add(1) })
+		assertLocked(t, dirs)
+		if _, err := os.Stat(dirs.Data); err != nil || platform.recoveries != 1 {
+			t.Fatal("desktop recovery did not finish before first read")
 		}
-		old := desktop.GetSnapshot()
-		desktop.job = &job{name: "discover"}
-		bindingError(t, s.GetSnapshot(), "busy")
-		desktop.job = nil
 		var wg sync.WaitGroup
 		views := make([]ManagedResult[RuntimeView], 6)
 		for i := range views {
@@ -67,16 +90,20 @@ func TestManagedServiceDesktopLease(t *testing.T) {
 				t.Fatal("unexpected initial snapshot")
 			}
 		}
-		if desktop.Start(old.Generation).Code != "busy" || platform.recoveries != 0 || platform.restores != 0 || platform.takes != 0 {
-			t.Fatal("desktop admission or platform recovery repeated")
+		if platform.recoveries != 1 || platform.restores != 0 || platform.takes != 0 {
+			t.Fatal("platform recovery repeated")
 		}
-		bindingError(t, NewManagedService(desktop, ManagedOptions{}).GetSnapshot(), "busy")
 		bindingData(t, s.GetLogs(r))
 		bindingData(t, s.ClearLogs(t.Context(), r))
-		assertLocked(t, dirs)
+		stale := r
+		stale.ExpectedRevision++
+		bindingError(t, s.Exit(stale), "revision_conflict")
+		if platform.restores != 0 || quits.Load() != 0 {
+			t.Fatal("stale exit had side effects")
+		}
 		platform.restoreIssue = sysproxy.Issue{Code: sysproxy.ExternalChange, Hint: syntheticMarker}
 		if native {
-			if desktop.Exit().Code == "" {
+			if CloseDesktop(s) == nil {
 				t.Fatal("window close bypassed recovery")
 			}
 		} else {
@@ -89,11 +116,14 @@ func TestManagedServiceDesktopLease(t *testing.T) {
 		platform.restoreIssue = sysproxy.Issue{}
 		bindingData(t, s.ProxyRestore(t.Context(), requestFor(s)))
 		if native {
-			if desktop.Exit().Code != "" {
+			if CloseDesktop(s) != nil {
 				t.Fatal("window close failed")
 			}
 		} else {
 			bindingData(t, s.Exit(requestFor(s)))
+		}
+		if CloseDesktop(s) != nil {
+			t.Fatal("repeated window close failed")
 		}
 		l, err := local.Acquire(dirs.State)
 		if err != nil || quits.Load() != 1 || !s.GetSnapshot().Data.Closed {
@@ -103,15 +133,15 @@ func TestManagedServiceDesktopLease(t *testing.T) {
 	}
 }
 
-func TestManagedServiceInheritsPendingProxy(t *testing.T) {
-	desktop, dirs, quits := fixture(t, &fakeSupervisor{})
+func TestManagedServicePendingProxy(t *testing.T) {
 	f := &managedProxyFake{}
 	f.state = sysproxy.State{Pending: true, Phase: "active"}
-	desktop.platform.proxy = f
-	desktop.recovered(f.state, sysproxy.Issue{Code: sysproxy.ExternalChange, Hint: syntheticMarker})
-	s := NewManagedService(desktop, ManagedOptions{})
+	f.recoverIssue = sysproxy.Issue{Code: sysproxy.ExternalChange, Hint: syntheticMarker}
+	m, dirs := openServiceFixture(t, f)
+	var quits atomic.Int32
+	s := NewManagedService(m, func() { quits.Add(1) })
 	v := bindingData(t, s.GetSnapshot())
-	if v.ProxyWarning.Code != "proxy_recovery_required" || v.Recovery.Detail != string(sysproxy.ExternalChange) || f.restores != 0 {
+	if v.ProxyWarning.Code != "proxy_recovery_required" || v.Recovery.Detail != string(sysproxy.ExternalChange) || f.recoveries != 1 || f.restores != 0 {
 		t.Fatal("startup recovery was lost or replayed")
 	}
 	bindingError(t, s.Exit(requestFor(s)), "proxy_recovery_required")
@@ -121,6 +151,64 @@ func TestManagedServiceInheritsPendingProxy(t *testing.T) {
 	if quits.Load() != 1 {
 		t.Fatal("did not quit after verified restoration")
 	}
+}
+
+func TestManagedServiceRegistryRecovery(t *testing.T) {
+	for _, missing := range []bool{true, false} {
+		app, install := filepath.Join(t.TempDir(), "app"), t.TempDir()
+		dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}
+		var registry *corestore.Registry
+		want := "version_unverified"
+		if !missing {
+			manager, problem := corestore.New(install)
+			if problem.Code != "" {
+				t.Fatal("test registry")
+			}
+			registry = manager.Managed()
+			// A regular file instead of a store must never be replaced.
+			if os.WriteFile(filepath.Join(install, "cores"), []byte("occupied"), 0600) != nil {
+				t.Fatal("test storage")
+			}
+			want = "commit_unconfirmed"
+		}
+		f := &managedProxyFake{}
+		m, p := openManaged(dirs, registry, ManagedOptions{}, managedPlatform{proxy: f})
+		assertManaged(t, p, "")
+		t.Cleanup(func() { m.Close() })
+		s := boundService(m)
+		r := requestFor(s)
+		v := bindingData(t, s.Diagnostics(r))
+		if f.recoveries != 1 || v.RegistryOpen == missing || v.Runtime.Recovery.Code != want {
+			t.Fatal("registry failure concealed, or platform recovery skipped")
+		}
+		if missing {
+			bindingError(t, s.CoreList(t.Context(), r, "sing-box"), "unavailable")
+		} else if data, err := os.ReadFile(filepath.Join(install, "cores")); err != nil || string(data) != "occupied" {
+			t.Fatal("foreign file changed during registry recovery")
+		}
+		bindingError(t, s.SaveSettings(t.Context(), r, ManagedSettings{}), want)
+		assertLocked(t, dirs)
+		bindingData(t, s.Exit(r))
+	}
+}
+
+func TestManagedServiceCloseBeforeFirstRead(t *testing.T) {
+	f := &managedProxyFake{}
+	m, dirs := openServiceFixture(t, f)
+	s := boundService(m)
+	if CloseDesktop(s) != nil || CloseDesktop(s) != nil || f.recoveries != 1 || f.restores != 1 {
+		t.Fatal("native close repeated recovery")
+	}
+	v := bindingData(t, s.GetSnapshot())
+	if !v.Closed {
+		t.Fatal("first read reopened the desktop")
+	}
+	bindingError(t, s.Settings(requestFor(s)), "stale_generation")
+	lock, err := local.Acquire(dirs.State)
+	if err != nil {
+		t.Fatal("native close kept the instance lock")
+	}
+	lock.Close()
 }
 
 func TestManagedServiceReadPublication(t *testing.T) {

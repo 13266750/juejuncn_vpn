@@ -16,7 +16,6 @@ const (
 	Canceled         Code = "canceled"
 	TimedOut         Code = "timeout"
 	InvalidTag       Code = "invalid_tag"
-	Unsupported      Code = "unsupported_version"
 	NoAsset          Code = "asset_unavailable"
 	RateLimited      Code = "github_rate_limited"
 	Unavailable      Code = "github_unavailable"
@@ -27,7 +26,6 @@ const (
 	TooLarge         Code = "archive_too_large"
 	InvalidArchive   Code = "archive_invalid"
 	UnsafeArchive    Code = "archive_unsafe"
-	MissingPair      Code = "missing_pair"
 	WrongBinary      Code = "wrong_binary"
 	UnsafePath       Code = "unsafe_path"
 	AccessDenied     Code = "access_denied"
@@ -66,7 +64,6 @@ var hints = map[Code]string{
 	Canceled:         "操作已取消。",
 	TimedOut:         "请求超时，请检查网络与代理设置后重试。",
 	InvalidTag:       "版本标签无效，请从官方版本列表重新选择。",
-	Unsupported:      "请选择支持无界面接口的 1.4.0 或更新稳定版。",
 	NoAsset:          "此版本没有可用的官方 Windows x64 整包。",
 	RateLimited:      "GitHub 请求次数已达上限，请稍后重试。",
 	Unavailable:      "无法获取 GitHub 官方发行包或版本信息，请检查网络与代理设置后重试。",
@@ -77,8 +74,7 @@ var hints = map[Code]string{
 	TooLarge:         "发行包大小、解压大小或文件数量超出限制。",
 	InvalidArchive:   "发行包损坏或格式无效，请重新下载。",
 	UnsafeArchive:    "发行包包含不安全的文件、路径或重名条目，已拒绝解压。",
-	MissingPair:      "发行包中未找到唯一且同目录的 Throne 主程序和核心。",
-	WrongBinary:      "主程序或核心不是有效的 Windows x64 可执行文件。",
+	WrongBinary:      "核心不是有效的 Windows x64 可执行文件。",
 	UnsafePath:       "核心目录或文件不安全，请检查本地路径、链接和访问权限。",
 	AccessDenied:     "无法写入软件目录，请检查只读属性和当前用户权限。",
 	DiskFull:         "软件所在磁盘空间不足，请释放空间后重试。",

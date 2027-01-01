@@ -1,124 +1,38 @@
 package host
 
 import (
-	"context"
-	"io"
-	"path/filepath"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"github.com/13266750/juejuncn_vpn/internal/catalog"
 	"github.com/13266750/juejuncn_vpn/internal/corestore"
-	"github.com/13266750/juejuncn_vpn/internal/engine"
 	"github.com/13266750/juejuncn_vpn/internal/platform/autostart"
 	"github.com/13266750/juejuncn_vpn/internal/platform/sysproxy"
-	"github.com/13266750/juejuncn_vpn/internal/platform/tun"
 )
 
 // ManagedService is the only managed type registered with Wails. The coordinator,
 // platform adapters, offer identities and storage handles stay on the Go side.
 type ManagedService struct {
-	legacy  *Service
-	options ManagedOptions
-	active  atomic.Pointer[ManagedCoordinator]
-	cores   managedCoreJobs
+	coordinator *ManagedCoordinator
+	quit        func()
+	cores       managedCoreJobs
 }
 
-// NewManagedService is inert until the managed UI makes its first read.
-// The legacy UI does not open a second store or repeat platform recovery.
-func NewManagedService(desktop *Service, options ManagedOptions) *ManagedService {
-	return &ManagedService{legacy: desktop, options: options}
+// NewManagedService shares the desktop coordinator and its one-shot quit callback.
+func NewManagedService(coordinator *ManagedCoordinator, quit func()) *ManagedService {
+	if quit == nil {
+		quit = func() {}
+	}
+	return &ManagedService{coordinator: coordinator, quit: sync.OnceFunc(quit)}
 }
 
-// The native quit hook, window close, and both services' Exit calls all
-// eventually close this same lease. Keep the real lock on failed recovery.
-// Nothing below this point may acquire the legacy service mutex.
-type managedDesktopLock struct {
-	io.Closer
-	owner *ManagedService
-	load  func() *ManagedCoordinator
-}
-
-func (l *managedDesktopLock) Close() error {
-	if err := l.load().Close(); err != nil {
+// CloseDesktop is the native window and application quit path. Keep it off
+// the Wails method set: only Exit may accept an exit request from the UI.
+func CloseDesktop(s *ManagedService) error {
+	if err := s.coordinator.Close(); err != nil {
 		return err
 	}
-	return l.Closer.Close()
-}
-
-// Transfer the idle desktop's exclusive platform slot once, for the rest
-// of this process. Never run two supervisors against the same proxy journal.
-// Opening storage happens outside the legacy mutex. A concurrent close joins
-// the exact same initialization before releasing the instance lock.
-func (s *ManagedService) activate() (*ManagedCoordinator, Issue) {
-	if m := s.active.Load(); m != nil {
-		return m, Issue{}
-	}
-	d := s.legacy
-	if d == nil {
-		return nil, managedIssue("storage_unavailable")
-	}
-	d.mu.Lock()
-	if m := s.active.Load(); m != nil {
-		d.mu.Unlock()
-		return m, Issue{}
-	}
-	if l, ok := d.lock.(*managedDesktopLock); ok {
-		d.mu.Unlock()
-		if l.owner != s {
-			return nil, managedIssue("busy")
-		}
-		return l.load(), Issue{}
-	}
-	v := d.current()
-	if d.lock == nil || !d.idle(v) || v.CoreAlive || v.CanOperate() || d.business != nil || d.releasing || d.draining != nil ||
-		d.ops.count != 0 || d.ops.exclusive || d.cores.download != nil || d.recovery != nil || d.proxy.state.Active {
-		d.mu.Unlock()
-		return nil, managedIssue("busy")
-	}
-	platform := managedPlatform{login: d.platform.login, tun: tun.Native{}}
-	platform.proxy, _ = d.platform.proxy.(managedProxyAdapter)
-	if platform.proxy == nil {
-		d.mu.Unlock()
-		return nil, managedIssue("storage_unavailable")
-	}
-	manager, _ := d.cores.manager.(*corestore.Manager)
-	dirs := d.dirs
-	proxy := managedProxyRuntime{}
-	if d.hasProxy() || d.proxy.expectRecord {
-		proxy.warning = managedIssue("proxy_recovery_required")
-		proxy.warning.Cause = d.proxy.warning.Code
-		proxy.expectRecord = d.proxy.expectRecord
-		d.proxy = proxyRuntime{}
-	}
-	d.ops.exclusive = true
-	load := sync.OnceValue(func() *ManagedCoordinator {
-		m := &ManagedCoordinator{cursor: ManagedCursor{Generation: catalog.NewID()}, opts: s.options, platform: platform, proxy: proxy, tunDir: dirs.State}
-		if m.opts.Now == nil {
-			m.opts.Now = time.Now
-		}
-		var registry *corestore.Registry
-		if manager != nil {
-			registry = manager.Managed()
-			m.registry = registry
-		}
-		m.engine = engine.New(registry, m.platformHooks(m.opts.Hooks))
-		// The legacy opener already attempted proxy recovery. Detect residual
-		// TUN records read-only and require explicit CleanupTun in this bridge.
-		m.readTun()
-		if registry != nil {
-			if p := registry.Recover(context.Background()); p.Code != "" {
-				m.block(managedIssue("commit_unconfirmed"), true)
-			}
-		}
-		m.openCatalog(filepath.Dir(dirs.Data))
-		s.active.Store(m)
-		return m
-	})
-	d.lock = &managedDesktopLock{d.lock, s, load}
-	d.mu.Unlock()
-	return load(), Issue{}
+	s.quit()
+	return nil
 }
 
 type ManagedRequest struct {
@@ -187,7 +101,7 @@ func managedReply[T any](r ManagedRequest, data *T, p Issue) ManagedResult[T] {
 }
 
 func managedCall[T any](s *ManagedService, r ManagedRequest, call func(*ManagedCoordinator) (T, Issue)) ManagedResult[T] {
-	m := s.active.Load()
+	m := s.coordinator
 	if m == nil {
 		return managedReply[T](r, nil, managedIssue("stale_generation"))
 	}

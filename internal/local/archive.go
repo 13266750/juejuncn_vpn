@@ -74,7 +74,7 @@ func NewArchiveTemp(path string) (*ArchiveTemp, error) {
 		dir.Close()
 		return nil, ErrUnsafe
 	}
-	t := &ArchiveTemp{dir: dir, name: ".throne-" + rand.Text() + ".tmp", target: filepath.Base(path)}
+	t := &ArchiveTemp{dir: dir, name: ".archive-" + rand.Text() + ".tmp", target: filepath.Base(path)}
 	t.file, err = createPrivate(dir, t.name)
 	if err != nil {
 		dir.Close()

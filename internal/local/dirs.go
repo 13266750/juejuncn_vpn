@@ -25,7 +25,7 @@ type Dirs struct {
 
 func layout(root string) Dirs {
 	root = filepath.Join(root, appDir)
-	return Dirs{filepath.Join(root, "ui"), filepath.Join(root, "state"), filepath.Join(root, "throne")}
+	return Dirs{filepath.Join(root, "ui"), filepath.Join(root, "state"), filepath.Join(root, "managed")}
 }
 
 // DefaultDirs resolves the OS user directories without creating any files.
@@ -46,7 +46,7 @@ func (d Dirs) valid() bool {
 	return d.UI != d.State && d.UI != d.Data && d.State != d.Data
 }
 
-// Ensure creates only application directories. Throne owns everything below Data.
+// Ensure creates and verifies all three private application directories.
 func (d Dirs) Ensure() error {
 	if !d.valid() {
 		return ErrUnsafe

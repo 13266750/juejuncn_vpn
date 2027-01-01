@@ -120,7 +120,7 @@ func TestManagedDiskChanges(t *testing.T) {
 }
 
 func TestManagedCancel(t *testing.T) {
-	for _, phase := range []Phase{Downloading, Extracting, Installing, Done} {
+	for _, phase := range []Phase{Downloading, Verifying, Extracting, Installing, Done} {
 		r := manager(t).Managed()
 		o := serveManaged(t, r, Xray, "1.0.0", managedZip(t, Xray, "1.0.0"))
 		ctx, cancel := context.WithCancel(t.Context())

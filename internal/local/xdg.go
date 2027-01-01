@@ -13,6 +13,6 @@ func xdgDirs(home string, getenv func(string) string) Dirs {
 	return Dirs{
 		UI:    base("XDG_CONFIG_HOME", ".config"),
 		State: base("XDG_STATE_HOME", ".local/state"),
-		Data:  filepath.Join(base("XDG_DATA_HOME", ".local/share"), "throne"),
+		Data:  filepath.Join(base("XDG_DATA_HOME", ".local/share"), "managed"),
 	}
 }

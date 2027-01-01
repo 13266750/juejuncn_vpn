@@ -14,5 +14,5 @@ import (
 func desktopRoots() (local.Dirs, string, error) {
 	exe, err := os.Executable()
 	base := filepath.Join(filepath.Dir(exe), "juejuncn_vpn")
-	return local.Dirs{UI: filepath.Join(base, "ui"), State: filepath.Join(base, "state"), Data: filepath.Join(base, "throne")}, "com.juejuncn.vpn.smoke", err
+	return local.Dirs{UI: filepath.Join(base, "ui"), State: filepath.Join(base, "state"), Data: filepath.Join(base, "managed")}, "com.juejuncn.vpn.smoke", err
 }

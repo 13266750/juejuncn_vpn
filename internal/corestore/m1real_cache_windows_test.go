@@ -169,7 +169,10 @@ func TestM1CacheInstall(t *testing.T) {
 			t.Setenv("M1_ASSET_CACHE", dir)
 			p, _ := provider(k)
 			vm := &M1VM{Registry: manager(t).Managed()}
-			vm.assets.Transport = vm.manager.assets.Transport // fail on any network fallback
+			vm.assets.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+				t.Fatal("unexpected network fallback")
+				return nil, context.Canceled
+			})
 			var rows []remoteRelease
 			for _, v := range []string{"1.2.4", "1.2.3"} {
 				// Different bytes under the same Xray ZIP name, large enough

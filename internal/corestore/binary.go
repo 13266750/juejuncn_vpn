@@ -5,9 +5,6 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
-	"path/filepath"
-
-	"github.com/13266750/juejuncn_vpn/internal/local"
 )
 
 // Only read bounded headers. Loading symbols, relocations and resources is
@@ -57,30 +54,4 @@ func executable(f *os.File, size int64) bool {
 		}
 	}
 	return entry
-}
-
-func checkPair(root *os.Root, dir string) Issue {
-	var main os.FileInfo
-	for _, name := range []string{mainName, coreName} {
-		rel := filepath.Join(dir, name)
-		absolute := filepath.Join(root.Name(), rel)
-		if local.CheckProgram(absolute) != nil || local.CheckPrivate(absolute, false) != nil {
-			return issue(InvalidInstall)
-		}
-		file, err := root.Open(rel)
-		if err != nil {
-			return storage(err)
-		}
-		info, err := file.Stat()
-		valid := err == nil && info.Mode().IsRegular() && executable(file, info.Size())
-		file.Close()
-		if !valid {
-			return issue(WrongBinary)
-		}
-		if main != nil && os.SameFile(main, info) {
-			return issue(InvalidInstall)
-		}
-		main = info
-	}
-	return Issue{}
 }

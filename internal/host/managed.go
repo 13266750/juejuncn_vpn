@@ -173,7 +173,10 @@ func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOpti
 	if err != nil {
 		return nil, managedStorageIssue(err)
 	}
-	m := &ManagedCoordinator{lock: lock, platform: platform, registry: registry, opts: opts,
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	m := &ManagedCoordinator{lock: lock, platform: platform, opts: opts,
 		cursor: ManagedCursor{Generation: catalog.NewID()}}
 	m.engine = engine.New(registry, m.platformHooks(opts.Hooks))
 	m.restorePlatform(true)
@@ -185,6 +188,12 @@ func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOpti
 	case registry == nil:
 		m.block(managedIssue("version_unverified"), true)
 	default:
+		m.registry = registry
+		// Recover both core manifests under the desktop lock, after platform
+		// recovery. An uncertain commit blocks writes, not recovery controls.
+		if p := registry.Recover(context.Background()); p.Code != "" {
+			m.block(managedIssue("commit_unconfirmed"), true)
+		}
 		m.openCatalog(app)
 	}
 	return m, Issue{}

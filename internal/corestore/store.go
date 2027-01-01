@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	stateFile = "state.json"
 	staging   = ".staging"
 	downloads = "downloads"
 )
@@ -90,6 +91,13 @@ func (s stage) cleanup(result *Issue) {
 	if !s.owned() || s.root.RemoveAll(s.dir) != nil {
 		*result = issue(CleanupFailed)
 	}
+}
+
+func targetsFree(root *os.Root, v string) Issue {
+	if i := vacant(root, v); i.Code != "" {
+		return i
+	}
+	return vacant(root, filepath.Join(downloads, v))
 }
 
 func vacant(root *os.Root, path string) Issue {

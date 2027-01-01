@@ -52,6 +52,10 @@ type managedProxyPlan struct {
 	apply   checkedTakeover
 }
 
+func invalidTarget() Issue {
+	return managedProxyIssue(sysproxy.Issue{Code: sysproxy.InvalidTarget})
+}
+
 func proxyScope(scope string) bool {
 	return scope == "wininet_default" || scope == "network_service" || scope == "gnome_session"
 }

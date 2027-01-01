@@ -15,15 +15,38 @@ type managedProxyRuntime struct {
 	epoch        uint64
 }
 
-func managedProxyIssue(i sysproxy.Issue) Issue {
-	p := proxyIssue(i, false)
-	p.ConfirmExit = false // no exit bypass in managed mode
-	return p
+func knownProxyCode(c sysproxy.Code) bool {
+	switch c {
+	case sysproxy.InvalidTarget, sysproxy.AlreadyOwned, sysproxy.PolicyLocked, sysproxy.PACConfigured,
+		sysproxy.UnsupportedAutoAuth, sysproxy.Irreversible, sysproxy.NoSession, sysproxy.UnsupportedPlatform,
+		sysproxy.Busy, sysproxy.RecoveryRequired, sysproxy.ReadFailed, sysproxy.WriteFailed, sysproxy.ReadbackFailed,
+		sysproxy.RestoreFailed, sysproxy.ExternalChange, sysproxy.RecordFailed, sysproxy.RecordCorrupt:
+		return true
+	}
+	return false
+}
+
+func managedProxyIssue(p sysproxy.Issue) Issue {
+	if p.Code == "" {
+		return Issue{}
+	}
+	if !knownProxyCode(p.Code) {
+		p.Code = sysproxy.ReadFailed
+	}
+	if !knownProxyCode(p.Cause) {
+		p.Cause = ""
+	}
+	// Never forward the platform's exit override to the desktop.
+	return Issue{Code: string(p.Code), Hint: p.LocalHint(), Cause: string(p.Cause),
+		Retryable: p.Retry, OpenSettings: p.OpenSettings}
 }
 
 func (m *ManagedCoordinator) proxyFailure(v sysproxy.State, i sysproxy.Issue) Issue {
 	p := managedIssue("proxy_recovery_required")
-	detail := proxyIssue(i, true)
+	if i.Code == "" {
+		i.Code = sysproxy.RecoveryRequired
+	}
+	detail := managedProxyIssue(i)
 	p.Cause, p.Detail, p.OpenSettings = detail.Code, detail.Cause, true
 	p.Hint = detail.Hint + " 请先恢复系统代理。"
 	m.mu.Lock()

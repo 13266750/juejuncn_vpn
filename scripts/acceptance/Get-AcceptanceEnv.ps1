@@ -1,9 +1,6 @@
 #Requires -Version 5.1
 [CmdletBinding()]
-param(
-    [string]$ThronePath,
-    [switch]$ProbeThrone
-)
+param()
 
 $ErrorActionPreference = 'Stop'
 $script:blocked = $false
@@ -33,8 +30,7 @@ function Test-WebViewRuntime {
 }
 
 function Invoke-LocalProbe([string]$File, [string]$Arguments, [string]$Directory) {
-    # Never inherit the console for probe output. Only invoke a tool or a
-    # specifically authorised Throne probe, never the desktop or daemon.
+    # Capture tool versions without forwarding native output.
     $p = [Diagnostics.Process]::new()
     try {
         $p.StartInfo.FileName = $File
@@ -77,66 +73,6 @@ function Write-ToolVersion([string]$Name, [string]$Argument, [string]$Pattern) {
     Write-Check $Name $false 'version_unknown'
 }
 
-function Write-ThroneChecks([string]$DataDir) {
-    $found = @()
-    foreach ($folder in 'ProgramFiles','ProgramFilesX86','LocalApplicationData') {
-        $root = [Environment]::GetFolderPath($folder)
-        if (!$root) { continue }
-        if ($folder -eq 'LocalApplicationData') { $root = Join-Path $root 'Programs' }
-        $candidate = Join-Path $root 'Throne\Throne.exe'
-        if ([IO.File]::Exists($candidate) -and $candidate -notin $found) { $found += $candidate }
-    }
-    Write-Output ("Throne standard_candidates={0} explicit={1}" -f $found.Count, [bool]$ThronePath)
-    if ($ThronePath) {
-        $file = $ThronePath
-    } elseif ($found.Count -eq 1) {
-        $file = $found[0]
-    } else {
-        $reason = if ($found.Count) { 'multiple' } else { 'missing' }
-        Write-Check 'Throne' $false "$reason check=not_run health=not_run"
-        return
-    }
-    if (!(Test-LocalPath $file) -or [IO.Path]::GetFileName($file) -ine 'Throne.exe' -or ![IO.File]::Exists($file)) {
-        Write-Check 'Throne' $false 'invalid_candidate'
-        return
-    }
-    $core = Join-Path ([IO.Path]::GetDirectoryName($file)) 'ThroneCore.exe'
-    if (!(Test-LocalPath $core) -or ![IO.File]::Exists($core)) {
-        Write-Check 'Throne' $false 'missing_or_unsafe_core'
-        return
-    }
-    if (!$ProbeThrone) {
-        Write-Check 'Throne' $false 'verify_source_first check=not_run health=not_run'
-        return
-    }
-    if (!(Test-LocalPath (Join-Path $DataDir 'config') -AllowMissing)) {
-        Write-Check 'Throne' $false 'unsafe_data_directory'
-        return
-    }
-    $options = ' --data-dir "' + $DataDir + '" --api-listen 127.0.0.1:9095 --restart-mode exit --no-resume'
-    $directory = [IO.Path]::GetDirectoryName($file)
-    $check = Invoke-LocalProbe $file ('--check' + $options) $directory
-    $matchVersion = $check.Out -match '(?m)^\[(?: OK |INFO)\]\s*build:\s*Throne\s+v?1\.5\.0(?:,|\s*$)'
-    $free = $check.Out -match '(?m)^\[ OK \]\s*instance: none(?: \([^\r\n]*\))?\s*$'
-    $clean = $check.Code -eq 0 -and $matchVersion -and $free -and $check.Out -notmatch '(?m)^\[(FAIL|WARN)\]'
-    Write-Check 'Throne --check' $clean "exit=$($check.Code) version_match=$matchVersion instance_free=$free"
-
-    $health = Invoke-LocalProbe $file ('--health' + $options) $directory
-    $state = switch ($health.Code) {
-        2 { 'no_answer' }
-        1 { 'not_ready' }
-        0 {
-            $body = $health.Out | ConvertFrom-Json
-            if ($body.ok -eq $true -and $body.ready -eq $true -and $body.api -eq 'listening') {
-                'ready'
-            } else { 'not_ready' }
-        }
-        default { 'unknown' }
-    }
-    # This is a PRE-launch gate. A listening instance needs an ownership check.
-    Write-Check 'Throne --health' ($free -and $health.Code -eq 2) "exit=$($health.Code) state=$state"
-}
-
 Write-Output 'Pre-launch only. Use an isolated Windows 11 x64 account/VM with a snapshot and test data.'
 try {
     . (Join-Path $PSScriptRoot 'Acceptance.Common.ps1')
@@ -162,7 +98,6 @@ try {
     $baseline = Get-SessionBaseline
     Write-Check 'Clients' (!$baseline.ClientFound) "present=$($baseline.ClientFound)"
     Write-Check 'Recovery' (!$baseline.Pending) "pending=$($baseline.Pending)"
-    Write-ThroneChecks $baseline.DataDir
 } catch {
     Write-Check 'Preflight' $false 'check_unavailable'
 }

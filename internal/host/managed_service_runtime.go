@@ -110,11 +110,10 @@ func (m *ManagedCoordinator) runtimeView() RuntimeView {
 }
 
 func (s *ManagedService) GetSnapshot() ManagedResult[RuntimeView] {
-	m, p := s.activate()
-	if p.Code != "" {
-		return managedReply[RuntimeView](ManagedRequest{}, nil, p)
+	if s.coordinator == nil {
+		return managedReply[RuntimeView](ManagedRequest{}, nil, managedIssue("storage_unavailable"))
 	}
-	v := m.runtimeView()
+	v := s.coordinator.runtimeView()
 	return managedReply(ManagedRequest{Generation: v.Generation}, &v, Issue{})
 }
 
@@ -185,9 +184,7 @@ func (s *ManagedService) Exit(r ManagedRequest) ManagedResult[bool] {
 		if p := m.shutdownAt(context.Background(), r.Generation, true, &r.ExpectedRevision); p.Code != "" {
 			return p
 		}
-		if s.legacy != nil {
-			return s.legacy.Exit()
-		}
+		s.quit()
 		return Issue{}
 	})
 }
