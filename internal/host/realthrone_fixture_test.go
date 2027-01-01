@@ -132,7 +132,7 @@ func startRealThrone(t *testing.T, ctx context.Context, mode realThroneMode) *re
 		v.Phase, v.Version, v.Health.Exit, v.Health.Ready, v.Health.API, v.APIReachable, v.CoreAlive, v.Capabilities.Headless,
 		v.Capabilities.TUNKnown, v.Capabilities.TUN, v.Capabilities.KillSwitch)
 	if err != nil || !v.CanOperate() || pre.Code != sidecar.OK || pre.Exit != 0 || pre.Failures != 0 || pre.Instance != "free" ||
-		v.Version != sidecar.ThroneVersion || pre.Version != v.Version || v.CoreVersion != pre.CoreVersion ||
+		!sidecar.SupportedVersion(v.Version) || pre.Version != v.Version || v.CoreVersion != pre.CoreVersion ||
 		!v.Health.Ready || v.Health.Exit != 0 || v.Health.API != "listening" || v.Degraded != "" {
 		t.Fatalf("readiness: operation=%s code=%s detail=%s preflight=%s health=%s", v.Diagnostic.Operation, v.Problem.Code, v.Problem.Detail, pre.Code, v.Health.Code)
 	}
