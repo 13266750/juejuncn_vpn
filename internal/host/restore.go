@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/13266750/juejuncn_vpn/internal/business"
 	"github.com/13266750/juejuncn_vpn/internal/local"
@@ -97,10 +98,13 @@ func (s *Service) RestoreChooseFile(ctx context.Context, generation string, requ
 }
 
 func (s *Service) runUpload(ctx context.Context, b *businessRun, u *restoreUpload, file *os.File) {
-	stop := context.AfterFunc(ctx, func() { file.Close() })
+	// Stopping an AfterFunc does not wait for an already running callback.
+	// Join the close before publishing that the upload slot is free.
+	closeFile := sync.OnceFunc(func() { file.Close() })
+	stop := context.AfterFunc(ctx, closeFile)
 	result, p := s.inspectFile(ctx, b, u, file)
 	stop()
-	file.Close()
+	closeFile()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ops.uploading = nil
