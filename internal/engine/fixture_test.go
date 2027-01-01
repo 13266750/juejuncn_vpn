@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -65,6 +66,7 @@ type fakeBackend struct {
 	order                             []string
 	times                             []time.Duration
 	began                             time.Time
+	dialMu                            sync.Mutex
 	dials                             []string
 	stuck, failStep                   int
 	badVersion                        bool
@@ -72,7 +74,8 @@ type fakeBackend struct {
 	jobFailure                        bool
 	portsTaken, unauthorized, residue bool
 	slowUntil                         time.Duration
-	noResponse, badHTTP, badSOCKS     bool
+	noResponse                        bool
+	badHTTP, badSOCKS                 atomic.Bool
 	dialBlock                         chan struct{}
 	restored, cleared                 bool
 	denyRestore, denyCleanup          bool
@@ -174,13 +177,13 @@ func (c *reply) Read(data []byte) (int, error) { return c.buffer.Read(data) }
 func (c *reply) Write(data []byte) (int, error) {
 	switch string(data) {
 	case httpProbe:
-		if c.b.badHTTP {
+		if c.b.badHTTP.Load() {
 			c.buffer.WriteString("HTTP/1.1 200 OK\r\n\r\n")
 		} else {
 			c.buffer.WriteString("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
 		}
 	case "\x05\x01\x00":
-		if c.b.badSOCKS {
+		if c.b.badSOCKS.Load() {
 			c.buffer.Write([]byte{5, 255})
 		} else {
 			c.buffer.Write([]byte{5, 0})
@@ -190,8 +193,19 @@ func (c *reply) Write(data []byte) (int, error) {
 	}
 	return len(data), nil
 }
+
+// The monitor keeps dialing after Start returns. Never expose the backing
+// array to an assertion or hold the lock while waiting on a simulated dial.
+func (b *fakeBackend) dialHistory() []string {
+	b.dialMu.Lock()
+	defer b.dialMu.Unlock()
+	return slices.Clone(b.dials)
+}
+
 func (b *fakeBackend) dial(ctx context.Context, addr string) (net.Conn, error) {
+	b.dialMu.Lock()
 	b.dials = append(b.dials, addr)
+	b.dialMu.Unlock()
 	deadline, ok := ctx.Deadline()
 	if !ok || time.Until(deadline) > 750*time.Millisecond {
 		b.t.Error("probe deadline")

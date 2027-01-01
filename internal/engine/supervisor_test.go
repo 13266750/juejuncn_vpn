@@ -35,7 +35,7 @@ func TestDriversAndReadiness(t *testing.T) {
 				calls = [][]string{{"version"}, {"run", "-test", "-config", cfg}, {"run", "-config", cfg}}
 			}
 			if !reflect.DeepEqual(b.calls, calls) || v.Evidence.SOCKS != port ||
-				!slices.Equal(b.dials, []string{"127.0.0.1:2080", addr, "127.0.0.1:2080", addr}) {
+				!slices.Equal(b.dialHistory(), []string{"127.0.0.1:2080", addr, "127.0.0.1:2080", addr}) {
 				t.Fatal("driver contract")
 			}
 			check(t, s.Start(t.Context(), b.plan), Busy)
@@ -73,8 +73,8 @@ func TestStartupFailures(t *testing.T) {
 		{func(b *fakeBackend) { b.conflict = true }, PortInUse, 2, 0},
 		{func(b *fakeBackend) { b.portsTaken = true }, ListenerReplaced, 3, time.Second},
 		{func(b *fakeBackend) { b.unauthorized = true }, UnauthorizedListener, 3, time.Second},
-		{func(b *fakeBackend) { b.badHTTP = true }, ProbeTimeout, 3, 20 * time.Second},
-		{func(b *fakeBackend) { b.badSOCKS = true }, ProbeTimeout, 3, 20 * time.Second},
+		{func(b *fakeBackend) { b.badHTTP.Store(true) }, ProbeTimeout, 3, 20 * time.Second},
+		{func(b *fakeBackend) { b.badSOCKS.Store(true) }, ProbeTimeout, 3, 20 * time.Second},
 		{func(b *fakeBackend) { b.noResponse = true }, ProbeTimeout, 3, 20 * time.Second},
 	}
 	for _, k := range []Kind{SingBox, Xray} {
@@ -88,7 +88,7 @@ func TestStartupFailures(t *testing.T) {
 				if time.Since(begin) != tc.elapsed || len(b.calls) != tc.calls || s.Snapshot().Phase != Failed || !s.Idle() {
 					t.Fatalf("unexpected failure boundary %q", tc.code)
 				}
-				if (b.portsTaken || b.unauthorized) && len(b.dials) > 0 {
+				if (b.portsTaken || b.unauthorized) && len(b.dialHistory()) > 0 {
 					t.Fatal("probed foreign listener")
 				}
 				if b.conflict && (p.Port != 2080 || p.Purpose == "") {
@@ -118,7 +118,7 @@ func TestCancelDuringStartup(t *testing.T) {
 			}
 			check(t, <-result, Canceled)
 			cancel()
-			if s.Snapshot().Phase != Stopped || !b.restored || !b.cleared || during < time.Second && len(b.dials) > 0 {
+			if s.Snapshot().Phase != Stopped || !b.restored || !b.cleared || during < time.Second && len(b.dialHistory()) > 0 {
 				t.Fatal("canceled launch not cleaned")
 			}
 		})
@@ -139,21 +139,21 @@ func TestMonitorStaleAndCoalescing(t *testing.T) {
 		close(b.dialBlock)
 		check(t, <-ch, OK)
 		check(t, <-ch, OK)
-		if len(b.dials) != 6 {
+		if len(b.dialHistory()) != 6 {
 			t.Fatal("duplicate refresh")
 		}
-		b.badSOCKS = true
+		b.badSOCKS.Store(true)
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
 		if s.CanOperate(gen) || s.Snapshot().Phase != Ready || s.Snapshot().Evidence.HTTP != 0 {
 			t.Fatal("single stale probe enabled writes")
 		}
-		b.badSOCKS = false
+		b.badSOCKS.Store(false)
 		check(t, s.Refresh(t.Context(), gen), OK)
 		if !s.CanOperate(gen) {
 			t.Fatal("fresh evidence rejected")
 		}
-		b.badHTTP = true
+		b.badHTTP.Store(true)
 		time.Sleep(15 * time.Second)
 		synctest.Wait()
 		if s.Snapshot().Phase != Failed || !b.restored || !b.cleared || s.CanOperate(gen) {

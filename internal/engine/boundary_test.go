@@ -51,7 +51,7 @@ func TestEarlyExitAndNoEvidenceReuse(t *testing.T) {
 		generation := s.Snapshot().Generation
 		b.active.end()
 		check(t, <-ch, Exited)
-		if len(b.dials) != 0 || s.CanOperate(generation) || !b.restored || s.Snapshot().Phase != Failed {
+		if len(b.dialHistory()) != 0 || s.CanOperate(generation) || !b.restored || s.Snapshot().Phase != Failed {
 			t.Fatal("early exit not revoked")
 		}
 		check(t, s.Start(t.Context(), b.plan), OK)
@@ -121,13 +121,13 @@ func TestProbeConsecutiveAndDetachedContext(t *testing.T) {
 		go func() { ch <- s.Start(ctx, b.plan) }()
 		time.Sleep(1100 * time.Millisecond)
 		synctest.Wait()
-		if len(b.dials) != 2 || s.Snapshot().CanOperate() {
+		if len(b.dialHistory()) != 2 || s.Snapshot().CanOperate() {
 			t.Fatal("single probe accepted")
 		}
-		b.badHTTP = true
+		b.badHTTP.Store(true)
 		time.Sleep(200 * time.Millisecond)
 		synctest.Wait()
-		b.badHTTP = false
+		b.badHTTP.Store(false)
 		time.Sleep(400 * time.Millisecond)
 		synctest.Wait()
 		if s.Snapshot().CanOperate() {
