@@ -34,6 +34,11 @@ func managedIssue(code string) Issue {
 		p.Hint = "请安装并选择已验证所需能力的内核版本。"
 	case "stats_unavailable":
 		p.Hint = "当前统计不可用，请检查观测授权和版本能力。"
+	case "external_proxy":
+		p.Hint = "检测到外部代理，已停止接管。请先在系统设置中核对。"
+		p.OpenSettings = true
+	case "tun_unavailable":
+		p.Hint = "当前模式尚未开放 TUN，请使用已验证的本机入口。"
 	case "test_unsupported":
 		p.Hint = "请从当前运行计划选择支持 TCP 的节点，或验证当前策略路径。"
 	case "unsafe_path", "secure_storage_unavailable", "storage_unavailable":

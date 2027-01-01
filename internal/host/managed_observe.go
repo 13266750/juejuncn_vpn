@@ -56,8 +56,8 @@ func (m *ManagedCoordinator) readyLocked(generation string) (*managedRun, Issue)
 	if m.closed || m.drain != nil || m.job != nil && m.job.name == "apply" {
 		return nil, managedIssue("busy")
 	}
-	if m.recovery.Code != "" {
-		return nil, m.recovery
+	if p := m.recoveryLocked(); p.Code != "" {
+		return nil, p
 	}
 	r := m.live
 	v := m.engine.Snapshot()

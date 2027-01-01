@@ -55,6 +55,9 @@ func (m *ManagedCoordinator) loadManaged(j *managedJob) (catalog.Snapshot, Issue
 
 // CatalogView projects the detached graph, never locations or authentication.
 func (m *ManagedCoordinator) CatalogView() (catalog.View, Issue) {
+	if m.store == nil {
+		return catalog.View{}, m.Snapshot().Recovery
+	}
 	s, err := m.store.Load()
 	if err != nil {
 		return catalog.View{}, managedStorageIssue(err)

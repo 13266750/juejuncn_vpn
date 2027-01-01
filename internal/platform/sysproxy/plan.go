@@ -65,14 +65,18 @@ func validTarget(platform string, t Target) bool {
 	if (t.Host != "127.0.0.1" && t.Host != "::1" && t.Host != "localhost") || t.Port < 1 || t.Port > 65535 || t.Port == 9095 {
 		return false
 	}
+	return validServices(platform, t.Services)
+}
+
+func validServices(platform string, services []string) bool {
 	if platform != mac {
-		return len(t.Services) == 0
+		return len(services) == 0
 	}
-	if len(t.Services) < 1 || len(t.Services) > 8 {
+	if len(services) < 1 || len(services) > 8 {
 		return false
 	}
-	for i, n := range t.Services {
-		if !validName(n) || slices.Contains(t.Services[:i], n) {
+	for i, n := range services {
+		if !validName(n) || slices.Contains(services[:i], n) {
 			return false
 		}
 	}

@@ -154,8 +154,13 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 	// Rejected or replayed confirmations must not overwrite the actual
 	// attempt's result, even if submitted with a freshly read cursor.
 	j.name = "apply"
-	m.rotateLocked()
-	j.cursor = m.cursor
+	// A rejected preflight must not orphan a live, confirmed proxy. Keep
+	// that generation intact until prepared is durable and we commit to stop.
+	keepOwner := m.proxy.owner != nil
+	if !keepOwner {
+		m.rotateLocked()
+		j.cursor = m.cursor
+	}
 	m.problem, m.rollback, m.rolledBack = Issue{}, Issue{}, false
 	m.mu.Unlock()
 
@@ -187,8 +192,20 @@ func (m *ManagedCoordinator) applyManaged(ctx context.Context, cursor ManagedCur
 		m.persist(record, aborted)
 		return managedIssue("canceled")
 	}
-	// Supervisor owns restoration, exit, listener verification and lease
-	// release. A hook failure retains the old process and blocks any launch.
+	if keepOwner {
+		m.mu.Lock()
+		p = m.checkLocked(j)
+		if p.Code == "" {
+			m.rotateLocked()
+			j.cursor = m.cursor
+		}
+		m.mu.Unlock()
+		if p.Code != "" {
+			m.persist(record, aborted)
+			return p
+		}
+	}
+	// Restore before asking the supervisor to revoke the old process.
 	if p = m.stopRun(); p.Code != "" {
 		return p
 	}
@@ -313,6 +330,9 @@ func (m *ManagedCoordinator) commitManaged(j *managedJob, record managedRecord) 
 }
 
 func (m *ManagedCoordinator) stopRun() Issue {
+	if p := m.releaseProxy(); p.Code != "" {
+		return p
+	}
 	m.mu.Lock()
 	r := m.live
 	m.mu.Unlock()
@@ -366,6 +386,7 @@ func (m *ManagedCoordinator) watchManaged(r *managedRun) {
 			return
 		}
 		m.mu.Unlock()
+		m.entryLost(r.generation)
 		ok := r.config.remove()
 		m.mu.Lock()
 		if m.live == r {
@@ -383,7 +404,7 @@ func (m *ManagedCoordinator) watchManaged(r *managedRun) {
 
 func (m *ManagedCoordinator) recoverManaged(j *managedJob, record managedRecord, wasRunning bool, cause Issue) {
 	m.mu.Lock()
-	blocked := m.recovery.Code != ""
+	blocked := m.recoveryLocked().Code != ""
 	m.mu.Unlock()
 	if blocked && m.engine.Snapshot().Phase == engine.RecoveryRequired {
 		return

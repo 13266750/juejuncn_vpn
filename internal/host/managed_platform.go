@@ -1,0 +1,144 @@
+package host
+
+import (
+	"context"
+	"errors"
+
+	"github.com/13266750/juejuncn_vpn/internal/engine"
+	"github.com/13266750/juejuncn_vpn/internal/platform/autostart"
+	"github.com/13266750/juejuncn_vpn/internal/platform/sysproxy"
+)
+
+// Keep the opaque plan and its platform snapshot entirely inside Go.
+type checkedTakeover func(func() bool) (sysproxy.State, sysproxy.Issue)
+
+type managedProxyAdapter interface {
+	Services() ([]string, sysproxy.Issue)
+	Inspect([]string) (sysproxy.State, sysproxy.Issue)
+	previewChecked(sysproxy.Target) (sysproxy.State, checkedTakeover, sysproxy.Issue)
+	RecoverOnStartup() (sysproxy.State, sysproxy.Issue)
+	Restore() (sysproxy.State, sysproxy.Issue)
+}
+
+type managedPlatform struct {
+	proxy managedProxyAdapter
+	login loginManager
+}
+
+func nativeManagedPlatform(state string) managedPlatform {
+	return managedPlatform{nativeProxy{sysproxy.New(state)}, autostart.New()}
+}
+
+func (m nativeProxy) previewChecked(t sysproxy.Target) (sysproxy.State, checkedTakeover, sysproxy.Issue) {
+	plan, issue := m.Preview(t)
+	return plan.State(), func(check func() bool) (sysproxy.State, sysproxy.Issue) {
+		return m.TakeoverChecked(plan, check)
+	}, issue
+}
+
+func (m *ManagedCoordinator) platformHooks(h engine.Hooks) engine.Hooks {
+	before, lost := h.BeforeStop, h.EntryLost
+	h.BeforeStop = func(ctx context.Context, gen string) error {
+		if p := m.entryLost(gen); p.Code != "" {
+			return errors.New(p.Code)
+		}
+		if before != nil {
+			return before(ctx, gen)
+		}
+		return nil
+	}
+	h.EntryLost = func(gen string) {
+		m.entryLost(gen)
+		if lost != nil {
+			lost(gen)
+		}
+	}
+	if h.AfterStop == nil {
+		h.AfterStop = func(context.Context, string) error { return nil }
+	}
+	return h
+}
+
+// Publish a platform view only while the requesting cursor still owns
+// the writer slot. A canceled read returns no stale indicators.
+func finishPlatform[T any](m *ManagedCoordinator, j *managedJob, out *T, issue *Issue) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if j.cursor != m.cursor || !j.sealed && j.ctx.Err() != nil {
+		var zero T
+		*out = zero
+		*issue = managedIssue("stale_generation")
+		if !j.sealed && j.ctx.Err() != nil {
+			*issue = managedIssue("canceled")
+		}
+	}
+	m.finishLocked(j, issue)
+}
+
+// The manager verifies the registration against os.Executable. The host
+// accepts only a boolean intent.
+func (m *ManagedCoordinator) AutostartStatus(ctx context.Context, cursor ManagedCursor) (AutostartState, Issue) {
+	return m.autostart(ctx, cursor, nil)
+}
+
+func (m *ManagedCoordinator) SetAutostart(ctx context.Context, cursor ManagedCursor, enable bool) (AutostartState, Issue) {
+	return m.autostart(ctx, cursor, &enable)
+}
+
+func (m *ManagedCoordinator) autostart(ctx context.Context, cursor ManagedCursor, enable *bool) (out AutostartState, issue Issue) {
+	name := "autostart_status"
+	if enable != nil {
+		name = "autostart_set"
+	}
+	j, p := m.begin(ctx, cursor, name)
+	if p.Code != "" {
+		return out, p
+	}
+	defer finishPlatform(m, j, &out, &issue)
+	m.platformMu.Lock()
+	defer m.platformMu.Unlock()
+	login := m.platform.login
+	if login == nil {
+		return loginView(autostart.State{}, autostart.Issue{Code: autostart.UnsupportedPlatform})
+	}
+	v, i := login.Status()
+	m.mu.Lock()
+	p = m.matchLocked(j)
+	if p.Code == "" && enable != nil {
+		p = m.recoveryLocked()
+	}
+	if p.Code == "" && enable != nil && i.Code == "" && v.Present == v.Enabled && v.Enabled != *enable {
+		j.sealed = true
+	}
+	m.mu.Unlock()
+	if p.Code != "" {
+		return out, p
+	}
+	if i.Code == "" && v.Present != v.Enabled {
+		i.Code = autostart.ExternalChange
+	}
+	if !j.sealed {
+		return loginView(v, i)
+	}
+	// Even a failed removal can leave the entry enabled. Report the actual
+	// readback, not an optimistic write receipt or an assumed empty state.
+	var write autostart.Issue
+	if *enable {
+		_, write = login.Enable()
+	} else {
+		_, write = login.Disable()
+	}
+	v, i = login.Status()
+	if i.Code == "" {
+		i = write
+		if i.Code == "" && (v.Enabled != *enable || v.Present != *enable) {
+			i.Code = autostart.ReadbackFailed
+		}
+	}
+	return loginView(v, i)
+}
+
+// No TUN writer exists in this stage.
+func (m *ManagedCoordinator) TunStatus() (bool, Issue) {
+	return false, managedIssue("tun_unavailable")
+}

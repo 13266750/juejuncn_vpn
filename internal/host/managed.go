@@ -101,21 +101,27 @@ type managedPreview struct {
 	candidate *catalog.Snapshot
 	plan      *ManagedPlanPreview
 	test      *TestPreview
+	proxy     *managedProxyPlan
 	timer     *time.Timer
 }
 
 // ManagedCoordinator owns a single writer slot, one preview and one process
 // slot. No disk, fetch, launch or restore callback runs under mu.
 type ManagedCoordinator struct {
-	mu       sync.Mutex
-	store    managedCatalog
-	registry managedRegistry
-	engine   managedEngine
-	opts     ManagedOptions
-	lock     io.Closer
-	journal  managedJournal
-	record   managedRecord
-	runtime  string
+	mu sync.Mutex
+	// The engine can autonomously lose readiness during a platform call.
+	// Never acquire platformMu while holding mu or waiting for the engine.
+	platformMu sync.Mutex
+	platform   managedPlatform
+	proxy      managedProxyRuntime
+	store      managedCatalog
+	registry   managedRegistry
+	engine     managedEngine
+	opts       ManagedOptions
+	lock       io.Closer
+	journal    managedJournal
+	record     managedRecord
+	runtime    string
 
 	cursor                      ManagedCursor
 	lastGood                    managedTarget
@@ -130,73 +136,89 @@ type ManagedCoordinator struct {
 	problem, recovery, rollback Issue
 }
 
-// OpenManaged takes the same instance lock as the desktop host without
-// creating or inspecting legacy data. M4 supplies platform hooks, M5 wires it.
+// OpenManaged takes the desktop instance lock and recovers the shared proxy
+// journal first. Once locked, even a damaged catalog leaves a recovery handle.
 func OpenManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOptions) (*ManagedCoordinator, Issue) {
-	if registry == nil || !filepath.IsAbs(dirs.Data) || filepath.Clean(dirs.Data) != dirs.Data ||
-		!filepath.IsAbs(dirs.State) || filepath.Clean(dirs.State) != dirs.State {
+	return openManaged(dirs, registry, opts, nativeManagedPlatform(dirs.State))
+}
+
+func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOptions, platform managedPlatform) (*ManagedCoordinator, Issue) {
+	if !filepath.IsAbs(dirs.State) || filepath.Clean(dirs.State) != dirs.State || dirs.State == dirs.Data || platform.proxy == nil {
 		return nil, managedIssue("config_invalid")
 	}
 	app := filepath.Dir(dirs.Data)
-	if filepath.Dir(app) == app || app == dirs.State || dirs.State == dirs.Data {
+	if app == dirs.State {
 		return nil, managedIssue("unsafe_path")
 	}
-	for _, dir := range []string{app, dirs.State} {
-		if err := local.EnsurePrivateDir(dir); err != nil {
+	// Create a shared parent with the private ACL before making state.
+	if filepath.Dir(dirs.State) == app {
+		if err := local.EnsurePrivateDir(app); err != nil {
 			return nil, managedStorageIssue(err)
 		}
+	}
+	if err := local.EnsurePrivateDir(dirs.State); err != nil {
+		return nil, managedStorageIssue(err)
 	}
 	lock, err := local.Acquire(dirs.State)
 	if err != nil {
 		return nil, managedStorageIssue(err)
 	}
-	store, err := catalog.Open(app)
-	if err != nil {
-		lock.Close()
-		return nil, managedStorageIssue(err)
+	m := &ManagedCoordinator{lock: lock, platform: platform, registry: registry, opts: opts,
+		cursor: ManagedCursor{Generation: catalog.NewID()}}
+	m.engine = engine.New(registry, m.platformHooks(opts.Hooks))
+	m.restorePlatform(true)
+	switch {
+	case !filepath.IsAbs(dirs.Data) || filepath.Clean(dirs.Data) != dirs.Data || filepath.Dir(app) == app:
+		m.block(managedIssue("unsafe_path"), true)
+	case registry == nil:
+		m.block(managedIssue("version_unverified"), true)
+	default:
+		store, err := catalog.Open(app)
+		if err != nil {
+			m.block(managedStorageIssue(err), true)
+		} else {
+			m.store = store
+			if p := m.initManaged(filepath.Join(app, "managed", "v1")); p.Code != "" {
+				m.block(p, true)
+			}
+		}
 	}
-	noop := func(context.Context, string) error { return nil }
-	if opts.Hooks.BeforeStop == nil {
-		opts.Hooks.BeforeStop = noop
-	}
-	if opts.Hooks.AfterStop == nil {
-		opts.Hooks.AfterStop = noop
-	}
-	m, p := newManaged(filepath.Join(app, "managed", "v1"), store, registry, engine.New(registry, opts.Hooks), opts)
-	if p.Code != "" {
-		store.Close()
-		lock.Close()
-		return nil, p
-	}
-	m.lock = lock
 	return m, Issue{}
 }
 
 func newManaged(base string, store managedCatalog, reg managedRegistry, supervisor managedEngine, opts ManagedOptions) (*ManagedCoordinator, Issue) {
-	if opts.Now == nil {
-		opts.Now = time.Now
+	m := &ManagedCoordinator{store: store, registry: reg, engine: supervisor, opts: opts}
+	if p := m.initManaged(base); p.Code != "" {
+		return nil, p
+	}
+	return m, Issue{}
+}
+
+func (m *ManagedCoordinator) initManaged(base string) Issue {
+	if m.opts.Now == nil {
+		m.opts.Now = time.Now
 	}
 	dir := filepath.Join(base, "transactions")
 	runDir := filepath.Join(base, "runtime")
 	for _, path := range []string{base, dir, runDir} {
 		if err := local.EnsurePrivateDir(path); err != nil {
-			return nil, managedStorageIssue(err)
+			return managedStorageIssue(err)
 		}
 	}
-	s, err := store.Load()
+	s, err := m.store.Load()
 	if err != nil {
-		return nil, managedStorageIssue(err)
+		return managedStorageIssue(err)
 	}
-	m := &ManagedCoordinator{store: store, registry: reg, engine: supervisor, opts: opts, runtime: runDir,
-		probeSlots: make(chan struct{}, testConcurrency),
-		journal:    diskJournal{dir}, cursor: ManagedCursor{catalog.NewID(), s.Revision}}
+	m.runtime, m.journal = runDir, diskJournal{dir}
+	m.probeSlots = make(chan struct{}, testConcurrency)
+	m.cursor = ManagedCursor{catalog.NewID(), s.Revision}
 	record, err := m.journal.read()
 	m.record = record
 	good := record.lastGood()
 	if err != nil || record.Target.Revision > s.Revision || good.Revision < s.Active.LastGoodRevision {
 		m.block(managedIssue("commit_unconfirmed"), true)
 	} else if good.Revision != 0 {
-		previous, err := store.Revision(good.Revision)
+		previous, err := m.store.Revision(good.Revision)
 		if err != nil || previous.Active.ProfileID != good.ProfileID {
 			m.block(managedIssue("commit_unconfirmed"), true)
 		} else {
@@ -209,10 +231,10 @@ func newManaged(base string, store managedCatalog, reg managedRegistry, supervis
 	}
 	// No process handles survive a restart. Never infer ownership from a
 	// directory name, or silently discard a plaintext predecessor.
-	if entries, err := os.ReadDir(runDir); err != nil || len(entries) != 0 || !supervisor.Idle() {
+	if entries, err := os.ReadDir(runDir); err != nil || len(entries) != 0 || !m.engine.Idle() {
 		m.block(managedIssue("cleanup_pending"), true)
 	}
-	return m, Issue{}
+	return Issue{}
 }
 
 func (m *ManagedCoordinator) block(p Issue, frozen bool) {
@@ -261,6 +283,9 @@ func (m *ManagedCoordinator) Snapshot() ManagedSnapshot {
 	if v.Phase == engine.RecoveryRequired {
 		out.Recovery = managedIssue(string(v.Problem.Code))
 	}
+	if m.proxy.warning.Code != "" {
+		out.Recovery = m.proxy.warning
+	}
 	if out.Recovery.Code != "" {
 		out.Phase = engine.RecoveryRequired
 	} else if v.Problem.Code != "" && out.Problem.Code == "" {
@@ -285,7 +310,7 @@ func (m *ManagedCoordinator) Refresh(ctx context.Context, generation string) (Ma
 	m.mu.Lock()
 	r := m.live
 	if generation != m.cursor.Generation || r == nil || r.generation == "" || m.drain != nil ||
-		m.recovery.Code != "" || m.job != nil && m.job.name == "apply" {
+		m.recoveryLocked().Code != "" || m.job != nil && m.job.name == "apply" {
 		m.mu.Unlock()
 		return m.Snapshot(), managedIssue("stale_generation")
 	}
@@ -310,18 +335,32 @@ func (m *ManagedCoordinator) begin(ctx context.Context, cursor ManagedCursor, na
 	if cursor.Revision != m.cursor.Revision {
 		return nil, managedIssue("revision_conflict")
 	}
-	if m.recovery.Code != "" {
-		return nil, m.recovery
-	}
 	if ctx.Err() != nil {
 		return nil, managedIssue("canceled")
 	}
-	v := m.engine.Snapshot()
-	if v.Phase == engine.RecoveryRequired {
-		return nil, managedIssue(string(v.Problem.Code))
-	}
-	if m.live == nil && !m.engine.Idle() || m.live != nil && (m.live.generation != v.Generation || !matchesReady(v, m.live.target)) {
-		return nil, managedIssue("busy")
+	switch name {
+	case "proxy_status", "proxy_restore", "autostart_status":
+		// These operations must remain usable without a catalog or ready core.
+	case "proxy_preview", "proxy_takeover":
+		// Check readiness after revoking or consuming the previous preview.
+		// Even transient evidence loss must not leave it available for replay.
+		if p := m.recoveryLocked(); p.Code != "" {
+			return nil, p
+		}
+		if name == "proxy_preview" && m.preview != nil && m.preview.proxy != nil {
+			m.invalidateLocked()
+		}
+	default:
+		if p := m.recoveryLocked(); p.Code != "" {
+			return nil, p
+		}
+		v := m.engine.Snapshot()
+		if v.Phase == engine.RecoveryRequired {
+			return nil, managedIssue(string(v.Problem.Code))
+		}
+		if m.live == nil && !m.engine.Idle() || m.live != nil && (m.live.generation != v.Generation || !matchesReady(v, m.live.target)) {
+			return nil, managedIssue("busy")
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	j := &managedJob{id: catalog.NewID(), name: name, cursor: cursor, ctx: ctx, cancel: cancel, done: make(chan struct{})}
@@ -336,7 +375,7 @@ func (m *ManagedCoordinator) finish(j *managedJob, result *Issue) {
 }
 
 func (m *ManagedCoordinator) finishLocked(j *managedJob, result *Issue) {
-	if !j.sealed && j.ctx.Err() != nil && m.recovery.Code == "" {
+	if !j.sealed && j.ctx.Err() != nil && m.recoveryLocked().Code == "" {
 		*result = managedIssue("canceled")
 		if m.preview != nil && m.preview.id == j.id {
 			m.invalidateLocked()
@@ -354,6 +393,13 @@ func (m *ManagedCoordinator) finishLocked(j *managedJob, result *Issue) {
 // checkLocked is the final authority for publishing a preview or crossing
 // a commit boundary. Once sealed, cancellation only affects the local wait.
 func (m *ManagedCoordinator) checkLocked(j *managedJob) Issue {
+	if p := m.matchLocked(j); p.Code != "" {
+		return p
+	}
+	return m.recoveryLocked()
+}
+
+func (m *ManagedCoordinator) matchLocked(j *managedJob) Issue {
 	if m.job != j || m.cursor.Generation != j.cursor.Generation {
 		return managedIssue("stale_generation")
 	}
@@ -363,15 +409,23 @@ func (m *ManagedCoordinator) checkLocked(j *managedJob) Issue {
 	if j.ctx.Err() != nil {
 		return managedIssue("canceled")
 	}
-	if m.recovery.Code != "" {
-		return m.recovery
-	}
 	return Issue{}
+}
+
+func (m *ManagedCoordinator) recoveryLocked() Issue {
+	if m.proxy.warning.Code != "" {
+		return m.proxy.warning
+	}
+	return m.recovery
 }
 
 func (m *ManagedCoordinator) publish(j *managedJob, preview *managedPreview) Issue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.publishLocked(j, preview)
+}
+
+func (m *ManagedCoordinator) publishLocked(j *managedJob, preview *managedPreview) Issue {
 	if p := m.checkLocked(j); p.Code != "" {
 		return p
 	}
@@ -394,7 +448,8 @@ func (m *ManagedCoordinator) consume(j *managedJob, id string) (*managedPreview,
 	defer m.mu.Unlock()
 	p := m.preview
 	if p == nil || p.id != id || p.cursor != j.cursor ||
-		!((j.name == "confirm" && p.plan != nil) || (j.name == "save" && p.candidate != nil) || (j.name == "test" && p.test != nil)) {
+		!((j.name == "confirm" && p.plan != nil) || (j.name == "save" && p.candidate != nil) ||
+			(j.name == "test" && p.test != nil) || (j.name == "proxy_takeover" && p.proxy != nil)) {
 		return nil, managedIssue("preview_expired")
 	}
 	m.invalidateLocked()
@@ -452,6 +507,13 @@ func (m *ManagedCoordinator) Stop(ctx context.Context, generation string) Issue 
 	return m.shutdownManaged(ctx, generation, false)
 }
 
+func (m *ManagedCoordinator) Exit(ctx context.Context, generation string) Issue {
+	if generation == "" {
+		return managedIssue("stale_generation")
+	}
+	return m.shutdownManaged(ctx, generation, true)
+}
+
 func (m *ManagedCoordinator) Close() error {
 	if p := m.shutdownManaged(context.Background(), "", true); p.Code != "" {
 		return errors.New(p.Code)
@@ -465,7 +527,7 @@ func (m *ManagedCoordinator) shutdownManaged(ctx context.Context, generation str
 		m.mu.Unlock()
 		return Issue{}
 	}
-	if !closing && generation != m.cursor.Generation {
+	if (!closing || generation != "") && generation != m.cursor.Generation {
 		m.mu.Unlock()
 		return managedIssue("stale_generation")
 	}
@@ -511,8 +573,10 @@ func (m *ManagedCoordinator) completeShutdown(d, active *managedJob, closing boo
 	}
 	closed := closing && p.Code == ""
 	if closed {
-		if err := m.store.Close(); err != nil {
-			p = managedStorageIssue(err)
+		if m.store != nil {
+			if err := m.store.Close(); err != nil {
+				p = managedStorageIssue(err)
+			}
 		}
 		if m.lock != nil {
 			if err := m.lock.Close(); err != nil {

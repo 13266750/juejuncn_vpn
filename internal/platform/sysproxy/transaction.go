@@ -67,6 +67,20 @@ func (m *Manager) current(r *record) (snapshot, Code) {
 }
 
 func (m *Manager) Takeover(p Plan) (State, Issue) {
+	return m.takeover(p, nil)
+}
+
+// TakeoverChecked is for a new managed run. Never adopt a pre-existing
+// transaction or replace a manual proxy. Check the local listener at each
+// forward write boundary. The callback must not re-enter the manager.
+func (m *Manager) TakeoverChecked(p Plan, check func() bool) (State, Issue) {
+	if check == nil || p.view.Active || p.view.Manual {
+		return State{}, problem(InvalidTarget, false)
+	}
+	return m.takeover(p, check)
+}
+
+func (m *Manager) takeover(p Plan, check func() bool) (State, Issue) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p.manager != m || !p.view.Reversible || !validTarget(m.os.kind(), p.target) {
@@ -82,6 +96,9 @@ func (m *Manager) Takeover(p Plan) (State, Issue) {
 		return State{Pending: true}, problem(c, true)
 	}
 	if old != nil {
+		if check != nil {
+			return old.view(), problem(RecoveryRequired, true)
+		}
 		v, issue := m.status(old)
 		if issue.Code != "" {
 			return v, issue
@@ -118,7 +135,11 @@ func (m *Manager) Takeover(p Plan) (State, Issue) {
 	}
 	expected := r.Before
 	for _, step := range steps(r.Before, r.After, false) {
+		valid := check == nil || check()
 		cur, c = m.current(r)
+		if !valid && c == "" && cur.same(expected) {
+			c = InvalidTarget
+		}
 		if c != "" || !cur.same(expected) {
 			if c == "" {
 				c = ExternalChange
@@ -138,6 +159,9 @@ func (m *Manager) Takeover(p Plan) (State, Issue) {
 			r.Phase = conflict
 			if err := m.store.save(r); err != "" {
 				return r.view(), problem(err, true)
+			}
+			if c == InvalidTarget && !valid {
+				return m.rollback(r, c)
 			}
 			return r.view(), problem(c, true)
 		}

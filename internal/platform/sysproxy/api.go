@@ -176,6 +176,17 @@ func (m *Manager) Preview(t Target) (Plan, Issue) {
 // Status never changes the OS or the recovery record. Without a record, use
 // Preview for the current unowned settings of a particular scope.
 func (m *Manager) Status() (State, Issue) {
+	return m.inspect(nil, false)
+}
+
+// Inspect also reports the current unowned settings without constructing a
+// target. On macOS the caller must select services to inspect their settings.
+// A recorded transaction always takes precedence over a caller's selection.
+func (m *Manager) Inspect(services []string) (State, Issue) {
+	return m.inspect(services, true)
+}
+
+func (m *Manager) inspect(services []string, unowned bool) (State, Issue) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, c := m.store.load()
@@ -183,7 +194,18 @@ func (m *Manager) Status() (State, Issue) {
 		return State{Pending: true}, problem(c, true)
 	}
 	if r == nil {
-		return State{Scope: m.os.kind()}, Issue{}
+		v := State{Scope: m.os.kind()}
+		if !unowned || v.Scope == mac && len(services) == 0 {
+			return v, Issue{}
+		}
+		if !validServices(v.Scope, services) {
+			return v, problem(InvalidTarget, false)
+		}
+		s, code := m.os.read(services)
+		if code != "" {
+			return v, problem(code, false)
+		}
+		return summary(s, Target{Services: services}), Issue{}
 	}
 	return m.status(r)
 }

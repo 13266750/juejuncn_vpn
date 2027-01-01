@@ -14,6 +14,9 @@ import (
 type Hooks struct {
 	BeforeStop func(context.Context, string) error
 	AfterStop  func(context.Context, string) error
+	// Called outside the mutex on the first failed monitor probe, even
+	// when the process is allowed to recover before the next probe.
+	EntryLost func(generation string)
 }
 
 type Supervisor struct {
@@ -299,6 +302,9 @@ func (s *Supervisor) monitor(r *run) Problem {
 		}
 		s.completeRefreshLocked(r, p)
 		s.mu.Unlock()
+		if failures == 1 && p.Code != OK && p.Code != Canceled && s.hooks.EntryLost != nil {
+			s.hooks.EntryLost(r.generation)
+		}
 		if p.Code == Canceled || fatal(p.Code) || failures >= 3 {
 			return p
 		}
