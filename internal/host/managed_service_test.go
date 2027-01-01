@@ -276,9 +276,9 @@ func TestManagedServiceIssueContract(t *testing.T) {
 			t.Fatal("issue contract")
 		}
 	}
-	for _, call := range []func(ManagedRequest) ManagedResult[bool]{s.BackupPreview, s.CreateBackup, s.RestoreChooseFile, s.RestoreProgress, s.RestoreCancel, s.ApplyRestore, s.RestoreStatus, s.ExportDiagnostics} {
-		bindingError(t, call(r), "unavailable")
-	}
+	bindingError(t, s.ExportDiagnostics(t.Context(), r), "unavailable")
+	bindingError(t, s.ExportArchive(t.Context(), r, "redacted"), "unavailable")
+	bindingError(t, s.PreviewRestore(t.Context(), r), "unavailable")
 	bindingError(t, s.GetLogs(r), "unavailable")
 }
 

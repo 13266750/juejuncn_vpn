@@ -73,8 +73,8 @@ it.each([
   const f = fixture()
   await mount(f, page)
   expect(screen.getByRole('heading', { level: 2, name })).toBeTruthy()
-  for (const fn of [f.api.SaveRoutes, f.api.StartTest, f.api.ClearLogs, f.api.ExportDiagnostics, f.api.CreateBackup,
-    f.api.RestoreChooseFile, f.api.ApplyRestore]) expect(fn).not.toHaveBeenCalled()
+  for (const fn of [f.api.SaveRoutes, f.api.StartTest, f.api.ClearLogs, f.api.ExportDiagnostics, f.api.ExportArchive,
+    f.api.PreviewRestore, f.api.RestoreArchive]) expect(fn).not.toHaveBeenCalled()
 })
 
 it('430px 单栏规则覆盖核心、接入、表单及确认框，保留窄屏导航横向滚动', () => {

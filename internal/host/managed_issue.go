@@ -29,6 +29,20 @@ func managedIssue(code string) Issue {
 		p.Hint = "状态已变化或预览已失效，请刷新后重新确认。"
 	case "canceled":
 		p.Hint = "操作已取消，请回读当前状态。"
+	case "backup_invalid":
+		p.Hint = "归档格式、版本、内容或校验和无效，请重新选择备份。"
+	case "backup_changed":
+		p.Hint = "归档已变化，请重新选择并预览。"
+	case "backup_protection":
+		p.Hint = "本机保护不可用，请核对 Windows 设备和账户。"
+	case "backup_path":
+		p.Hint = "请选择应用目录外的本地文件，导出时请使用新文件名。"
+	case "restore_blocked":
+		p.Hint = "请先停止内核、恢复系统代理并完成 TUN 清理。"
+	case "restore_reverted":
+		p.Hint = "恢复校验失败，已回退到原修订。"
+	case "credentials_missing":
+		p.Hint = "脱敏备份未包含连接信息，请重新导入来源或配置。"
 	case "source_timeout", "source_unavailable":
 		p.Hint, p.Retryable = "暂时无法获取来源，已保留原修订，请稍后重试。", true
 	case "source_conflict":

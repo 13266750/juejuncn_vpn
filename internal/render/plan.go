@@ -159,6 +159,11 @@ func resolve(s catalog.Snapshot, o Options) (resolved, *catalog.Issue) {
 		return r, problem("config_invalid", "profile", "请选择有效配置。")
 	}
 	p := s.Profiles[i]
+	for _, n := range p.Nodes {
+		if n.Missing {
+			return r, problem("credentials_missing", "profile", "备份未包含连接信息，请重新导入配置。")
+		}
+	}
 	if o.Mode == "" {
 		o.Mode = Manual
 	}

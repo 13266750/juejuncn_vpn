@@ -7,7 +7,9 @@ export {
 };
 
 export type {
+    ArchiveCounts,
     AutostartState,
+    BackupView,
     ConnectionPage,
     ConnectionView,
     CoreCapabilities,
@@ -33,6 +35,7 @@ export type {
     ProxyPlanView,
     ReleaseList,
     ReleaseView,
+    RestorePreview,
     RoutePreview,
     RouteView,
     RuleInput,

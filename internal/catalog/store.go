@@ -21,6 +21,7 @@ var (
 	ErrConflict   = errors.New("revision_conflict")
 	ErrUncertain  = errors.New("commit_unconfirmed")
 	ErrLimit      = errors.New("catalog_limit")
+	ErrReverted   = errors.New("restore_reverted")
 )
 
 const (
@@ -304,6 +305,19 @@ type Commit struct {
 // Save compares the candidate revision with the persisted one. A successful
 // pointer replacement is never rolled back on cleanup or readback failure.
 func (s *Store) Save(next Snapshot) (Commit, error) {
+	return s.save(next, nil)
+}
+
+// Restore keeps the old revision files under the writer lock through
+// readback. The host grants a final, non-cancelable commit at the rename.
+func (s *Store) Restore(next Snapshot, beforeCommit func() error) (Commit, error) {
+	if beforeCommit == nil {
+		return Commit{}, ErrConflict
+	}
+	return s.save(next, beforeCommit)
+}
+
+func (s *Store) save(next Snapshot, beforeCommit func() error) (Commit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.blocked {
@@ -378,16 +392,25 @@ func (s *Store) Save(next Snapshot) (Commit, error) {
 	if err != nil || !slices.Equal(before.Keep, old.Keep) {
 		return Commit{}, ErrConflict
 	}
+	if beforeCommit != nil {
+		if err = beforeCommit(); err != nil {
+			return Commit{}, err
+		}
+	}
 	if err = s.root.Rename(tmp, current); err != nil {
 		return Commit{}, ErrStorage
 	}
 	committed = true
 	after, e := s.head()
-	if e != nil || !slices.Equal(after.Keep, h.Keep) || syncDirectory(s) != nil {
-		s.blocked = true
-		return Commit{}, ErrUncertain
+	ok := e == nil && slices.Equal(after.Keep, h.Keep) && syncDirectory(s) == nil
+	if ok {
+		_, e = s.loadRef(r)
+		ok = e == nil
 	}
-	if _, e = s.loadRef(r); e != nil {
+	if !ok {
+		if beforeCommit != nil && s.revertRestore(old, pending) && s.removeOwned(r.file(), info) && syncDirectory(s) == nil {
+			return Commit{}, ErrReverted
+		}
 		s.blocked = true
 		return Commit{}, ErrUncertain
 	}
@@ -399,6 +422,30 @@ func (s *Store) Save(next Snapshot) (Commit, error) {
 		}
 	}
 	return result, nil
+}
+
+// Only undo our own pointer replacement. Never overwrite an unknown head,
+// even if its contents happen to decode as the same revision.
+func (s *Store) revertRestore(old pointer, published os.FileInfo) bool {
+	ours := func() bool {
+		info, err := s.root.Lstat(current)
+		return err == nil && os.SameFile(info, published) && local.CheckPrivate(filepath.Join(s.root.Name(), current), false) == nil
+	}
+	if len(old.Keep) == 0 {
+		return s.removeOwned(current, published)
+	}
+	if _, err := s.loadRef(old.Keep[0]); err != nil {
+		return false
+	}
+	b, _ := json.Marshal(old)
+	tmp := "revert-" + NewID()
+	info, err := s.stage(tmp, b)
+	if err != nil || !ours() || s.root.Rename(tmp, current) != nil {
+		s.removeOwned(tmp, info)
+		return false
+	}
+	h, err := s.head()
+	return err == nil && slices.Equal(h.Keep, old.Keep) && syncDirectory(s) == nil
 }
 
 func (s *Store) headBeforeRename(old pointer) (pointer, error) {

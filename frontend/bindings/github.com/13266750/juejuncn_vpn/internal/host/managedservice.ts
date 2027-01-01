@@ -19,15 +19,11 @@ export function ApplyPlan(r: $models.ManagedRequest, previewID: string): $Cancel
     return $Call.ByID(2828506316, r, previewID);
 }
 
-export function ApplyRestore(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
-    return $Call.ByID(2234406243, r);
-}
-
 export function AutostartStatus(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<$models.AutostartState>> {
     return $Call.ByID(2604317984, r);
 }
 
-export function BackupPreview(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
+export function BackupPreview(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<$models.BackupView>> {
     return $Call.ByID(2505133825, r);
 }
 
@@ -87,10 +83,6 @@ export function CoreSetActive(r: $models.ManagedRequest, kind: string, version: 
     return $Call.ByID(4157931848, r, kind, version, manifestRevision);
 }
 
-export function CreateBackup(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
-    return $Call.ByID(3177880863, r);
-}
-
 export function DeleteProfile(r: $models.ManagedRequest, profileID: string): $CancellablePromise<$models.ManagedResult<boolean>> {
     return $Call.ByID(1061907327, r, profileID);
 }
@@ -103,6 +95,14 @@ export function Exit(r: $models.ManagedRequest): $CancellablePromise<$models.Man
     return $Call.ByID(2966051565, r);
 }
 
+export function ExportArchive(r: $models.ManagedRequest, mode: string): $CancellablePromise<$models.ManagedResult<boolean>> {
+    return $Call.ByID(1576357059, r, mode);
+}
+
+/**
+ * Diagnostics are a separate, non-restorable summary. Never serialize the
+ * runtime DTO, events, identifiers, paths, ports or raw backend messages.
+ */
 export function ExportDiagnostics(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
     return $Call.ByID(4052736625, r);
 }
@@ -137,6 +137,10 @@ export function PreviewApply(r: $models.ManagedRequest, kind: string): $Cancella
 
 export function PreviewImport(r: $models.ManagedRequest, inputs: $models.ImportInput[] | null): $CancellablePromise<$models.ManagedResult<$models.ImportPreview>> {
     return $Call.ByID(2810536174, r, inputs);
+}
+
+export function PreviewRestore(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<$models.RestorePreview>> {
+    return $Call.ByID(4046266599, r);
 }
 
 export function PreviewRoutes(r: $models.ManagedRequest, profileID: string, rules: $models.RuleInput[] | null, final: string): $CancellablePromise<$models.ManagedResult<$models.RoutePreview>> {
@@ -187,20 +191,8 @@ export function RemoveSource(r: $models.ManagedRequest, sourceID: string): $Canc
     return $Call.ByID(1015992344, r, sourceID);
 }
 
-export function RestoreCancel(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
-    return $Call.ByID(2864446391, r);
-}
-
-export function RestoreChooseFile(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
-    return $Call.ByID(1543364170, r);
-}
-
-export function RestoreProgress(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
-    return $Call.ByID(3684559922, r);
-}
-
-export function RestoreStatus(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
-    return $Call.ByID(2940558843, r);
+export function RestoreArchive(r: $models.ManagedRequest, previewID: string): $CancellablePromise<$models.ManagedResult<boolean>> {
+    return $Call.ByID(71835057, r, previewID);
 }
 
 export function Routes(r: $models.ManagedRequest, profileID: string): $CancellablePromise<$models.ManagedResult<$models.RouteView>> {

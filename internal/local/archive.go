@@ -1,7 +1,9 @@
 package local
 
 import (
+	"bytes"
 	"crypto/rand"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -111,6 +113,32 @@ func (t *ArchiveTemp) Seal(size int64) error {
 		return ErrUnavailable
 	}
 	t.sealed = true
+	return nil
+}
+
+// Verify compares the sealed private file with the already validated bytes.
+// The destination must not become visible until this succeeds.
+func (t *ArchiveTemp) Verify(want []byte) error {
+	if !t.sealed || t.saved || !t.valid() {
+		return ErrUnsafe
+	}
+	f, err := OpenArchive(filepath.Join(t.dir.Name(), t.name))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(info, t.info) || info.Size() != int64(len(want)) {
+		return ErrUnsafe
+	}
+	var buf [64 << 10]byte
+	for len(want) > 0 {
+		n := min(len(want), len(buf))
+		if _, err = io.ReadFull(f, buf[:n]); err != nil || !bytes.Equal(buf[:n], want[:n]) {
+			return ErrUnavailable
+		}
+		want = want[n:]
+	}
 	return nil
 }
 

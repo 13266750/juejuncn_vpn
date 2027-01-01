@@ -51,9 +51,11 @@ func (s Snapshot) Validate() *Issue {
 	}
 	validRev := func(r uint64) bool { return r > 0 && r <= s.Revision }
 	sources := map[string]string{}
+	missing := map[string]bool{}
 	for i, src := range s.Sources {
-		if !claim(src.ID) || !Text(src.Alias, 128) || FormatLock(src.Kind) == "" || src.Mode != "subscription" || !Locator(src.Locator) || src.Parser != 1 ||
-			!validRev(src.Revision) || src.Updated.IsZero() || src.Result != "ok" {
+		missing[src.ID] = src.Result == "missing" && src.Locator == ""
+		if !claim(src.ID) || !Text(src.Alias, 128) || FormatLock(src.Kind) == "" || src.Mode != "subscription" || src.Parser != 1 ||
+			!validRev(src.Revision) || src.Updated.IsZero() || !missing[src.ID] && (src.Result != "ok" || !Locator(src.Locator)) {
 			return invalid("source", i+1, "source")
 		}
 		sources[src.ID] = src.Kind
@@ -93,6 +95,16 @@ func (s Snapshot) Validate() *Issue {
 			if !claim(n.ID) || !Text(n.Alias, 128) || unique[key] || n.SourceID != "" && !allowed[n.SourceID] || n.SourceID == "" && len(allowed) > 0 ||
 				n.Engines()&ForKind(p.FormatLock) == 0 {
 				return invalid("node", j+1, "identity")
+			}
+			if n.SourceID != "" && missing[n.SourceID] != n.Missing {
+				return invalid("node", j+1, "source")
+			}
+			if n.Missing {
+				if n.Connection != (Connection{Protocol: n.Protocol}) || !slices.Contains([]string{"vmess", "vless", "trojan", "shadowsocks", "hysteria2"}, n.Protocol) {
+					return invalid("node", j+1, "missing")
+				}
+				targets[n.ID] = true
+				continue
 			}
 			if err := n.Check(); err != nil {
 				err.Index = j + 1

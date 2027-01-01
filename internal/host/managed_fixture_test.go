@@ -40,6 +40,12 @@ type memoryCatalog struct {
 }
 
 func (s *memoryCatalog) Load() (catalog.Snapshot, error) { return s.Revision(0) }
+func (s *memoryCatalog) Restore(g catalog.Snapshot, beforeCommit func() error) (catalog.Commit, error) {
+	if err := beforeCommit(); err != nil {
+		return catalog.Commit{}, err
+	}
+	return s.Save(g)
+}
 func (s *memoryCatalog) Revision(rev uint64) (catalog.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

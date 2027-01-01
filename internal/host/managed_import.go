@@ -118,6 +118,9 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 				return out, managedIssue("invalid_reference")
 			}
 			src := base.Sources[n]
+			if src.Result == "missing" {
+				return out, managedIssue("credentials_missing")
+			}
 			sources = append(sources, src)
 			in := ManagedInput{Options: importer.Options{Format: src.Kind, Name: src.Alias, Subscription: src.Locator}}
 			if len(pasted) != 0 {

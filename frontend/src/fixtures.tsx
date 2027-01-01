@@ -66,7 +66,11 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
     items: [{ protocol: 'tcp', outbound: '节点 1', upload: '13', download: '0', durationMs: '700' }] }
   const logs: ManagedLogEvent[] = [{ at: status.at, kind: 'sing-box', phase: 'checking', code: '', lines: '12' }]
   const done = async (r: ManagedRequest) => reply(r, true)
-  const unavailable = async (r: ManagedRequest) => reply(r, false, 'unavailable')
+  const counts = { profiles: 1, sources: 1, nodes: 2, groups: 1, rules: 2, missingNodes: 0, missingSources: 0 }
+  const backup = { counts, localAvailable: true, restored: false }
+  const restored = { ...counts, nodes: 3, missingNodes: 3, missingSources: 1 }
+  const restorePlan = () => ({ id: 'restore', expiresAt: expires(), mode: 'redacted', before: counts,
+    after: restored, settingsChanged: true, singBoxSelected: true, xraySelected: false })
   const unused = async () => { throw new Error('Unexpected binding') }
   const api: ManagedAPI = {
     GetSnapshot: async () => reply({ generation: view.generation, requestId: 0 }, view),
@@ -128,12 +132,17 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
     SetSamplingVisible: done, Traffic: async r => reply(r, traffic), Connections: async r => reply(r, connections),
     GetLogs: async r => reply(r, logs), ClearLogs: unused,
     Diagnostics: async r => reply(r, { runtime: view, catalogOpen: true, registryOpen: false, logsAvailable: true }),
-    ExportDiagnostics: unavailable, ApplyRestore: unused, RestoreChooseFile: unused, RestoreStatus: unavailable,
-    RestoreProgress: unused, RestoreCancel: unused, BackupPreview: unavailable, CreateBackup: unused,
+    ExportDiagnostics: done, ExportArchive: done, BackupPreview: async r => reply(r, backup),
+    PreviewRestore: async r => reply(r, restorePlan()),
+    RestoreArchive: async r => {
+      Object.assign(backup, { counts: restored, restored: true })
+      Object.assign(view, { revision: view.revision + 1, generation: 'restored' })
+      return done(r)
+    },
   }
   for (const k of Object.keys(api) as (keyof ManagedAPI)[]) vi.spyOn(api, k)
   return { api: vi.mocked(api), view, profile, nodes, group, sources, local, xray, transfer, imported, settings, proxy, tun, login,
-    routes, test, job, traffic, connections, logs }
+    routes, test, job, traffic, connections, logs, restorePlan }
 }
 export function setup() {
   beforeEach(() => { vi.useFakeTimers() })

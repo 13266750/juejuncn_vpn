@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"io/fs"
@@ -87,7 +88,23 @@ func run() error {
 			registry = manager.Managed()
 		}
 	}
-	coordinator, problem := host.OpenManaged(dirs, registry, host.ManagedOptions{})
+	chooseArchive := func(ctx context.Context, action string) (string, error) {
+		w := window.Load()
+		if w == nil || ctx.Err() != nil {
+			return "", local.ErrUnavailable
+		}
+		switch action {
+		case "restore":
+			return app.Dialog.OpenFile().AttachToWindow(w).AddFilter("托管备份", "*.jvbackup").PromptForSingleSelection()
+		case "backup":
+			return app.Dialog.SaveFile().AttachToWindow(w).SetFilename("backup.jvbackup").AddFilter("托管备份", "*.jvbackup").PromptForSingleSelection()
+		case "diagnostics":
+			return app.Dialog.SaveFile().AttachToWindow(w).SetFilename("diagnostics.json").AddFilter("诊断摘要", "*.json").PromptForSingleSelection()
+		default:
+			return "", local.ErrUnsafe
+		}
+	}
+	coordinator, problem := host.OpenManaged(dirs, registry, host.ManagedOptions{ChooseArchive: chooseArchive})
 	switch problem.Code {
 	case "":
 	case "busy":

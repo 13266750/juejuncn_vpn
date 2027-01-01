@@ -1,6 +1,6 @@
 import { act, screen, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
-import { button, click, deferred, fixture, issue, mount, reply, running, setup, tick } from './fixtures'
+import { button, click, deferred, fixture, mount, reply, running, setup, tick } from './fixtures'
 import type { ManagedLogEvent, ManagedResult } from './managed'
 
 setup()
@@ -53,18 +53,20 @@ it('日志读取失败时丢弃部分载荷，不展示异常内容', async () =
   expect(document.body.textContent).not.toContain('private-marker')
 })
 
-it('诊断按实际布尔状态展示，导出仅手动检查，恢复转到设置', async () => {
+it('诊断按实际布尔状态展示，导出仅在确认后执行，恢复转到设置', async () => {
   const f = fixture(running)
   await mount(f, '诊断')
   expect(screen.getByText('配置目录').nextSibling?.textContent).toBe('已打开')
   expect(screen.getByText('核心仓储').nextSibling?.textContent).toBe('未打开')
   expect(screen.getByText('入口验证').nextSibling?.textContent).toBe('已核实')
-  expect(screen.getByText(/待 M6/)).toBeTruthy()
-  expect(button('导出诊断').disabled).toBe(true)
+  await click('导出诊断')
+  expect(document.activeElement).toBe(button('取消'))
+  await click('取消')
   expect(f.api.ExportDiagnostics).not.toHaveBeenCalled()
-  await click('检查导出可用性')
+  await click('导出诊断')
+  await click('选择保存位置')
   expect(f.api.ExportDiagnostics).toHaveBeenCalledOnce()
-  expect(screen.getByText(/尚未开放/)).toBeTruthy()
+  expect(screen.getByText(/诊断摘要已导出/)).toBeTruthy()
   await click('刷新')
   expect(f.api.ExportDiagnostics).toHaveBeenCalledOnce()
   await click('核对接入与恢复')
@@ -81,36 +83,17 @@ it('诊断内层运行快照代次错误时拒绝整份证据', async () => {
   await mount(f, '诊断')
   expect(screen.getByRole('alert').textContent).toContain('invalid_response')
   expect(screen.queryByText('配置目录')).toBeNull()
-})
-
-it('备份和恢复分别读取未启用状态，无文件操作与伪成功', async () => {
-  const f = fixture()
-  const wait = deferred<ManagedResult<boolean>>()
-  f.api.RestoreStatus.mockReturnValueOnce(wait.promise)
-  await mount(f, '备份与恢复')
-  expect(screen.getByText('正在检查可用性…')).toBeTruthy()
-  await act(async () => wait.resolve(reply(f.api.RestoreStatus.mock.lastCall![0], false, 'unavailable')))
-  expect(screen.getAllByText(/未启用 · 待 M6/)).toHaveLength(2)
-  expect(screen.getAllByText(/尚未开放/)).toHaveLength(2)
-  expect(button('创建备份').disabled).toBe(true)
-  expect(button('选择恢复文件').disabled).toBe(true)
-  for (const call of [f.api.ApplyRestore, f.api.RestoreChooseFile, f.api.CreateBackup, f.api.RestoreProgress,
-    f.api.RestoreCancel]) expect(call).not.toHaveBeenCalled()
-})
-
-it('占位接口异常真值、未知错误与原始提示均不能显示为可用或成功', async () => {
-  const f = fixture()
-  f.api.BackupPreview.mockImplementation(async r => reply(r, true))
-  f.api.RestoreStatus.mockImplementation(async r => ({
-    ...reply(r, true), issue: { ...issue('private-marker'), hint: 'private-marker' },
-  }))
-  f.api.ExportDiagnostics.mockImplementation(async r => reply(r, true))
-  await mount(f, '备份与恢复')
-  expect(screen.getAllByRole('alert')).toHaveLength(2)
-  expect(document.body.textContent).not.toContain('private-marker')
-  expect(document.body.textContent).not.toContain('成功')
-  await click('诊断')
-  await click('检查导出可用性')
-  expect(screen.getByRole('alert').textContent).toContain('invalid_response')
   expect(button('导出诊断').disabled).toBe(true)
+})
+
+it('诊断导出失败时不显示路径或原始异常，可进入备份', async () => {
+  const f = fixture()
+  f.api.ExportDiagnostics.mockRejectedValueOnce(new Error('private-marker'))
+  await mount(f, '诊断')
+  await click('导出诊断')
+  await click('选择保存位置')
+  expect(screen.getByRole('alert').textContent).toContain('transport')
+  expect(document.body.textContent).not.toContain('private-marker')
+  await click('前往备份与恢复')
+  expect(f.api.BackupPreview).toHaveBeenCalledOnce()
 })

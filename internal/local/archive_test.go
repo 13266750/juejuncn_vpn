@@ -45,6 +45,11 @@ func TestArchiveSealAndNonReplacingPublish(t *testing.T) {
 		if tmp.Seal(int64(n)) != nil {
 			t.Fatal("seal")
 		}
+		wrong := bytes.Clone(marker)
+		wrong[0] ^= 1
+		if tmp.Verify(wrong) == nil || tmp.Verify(marker) != nil {
+			t.Fatal("sealed readback")
+		}
 		if mode == "collision" {
 			if os.WriteFile(path, nil, 0600) != nil || tmp.Commit() == nil || tmp.Discard() != nil {
 				t.Fatal("name collision")

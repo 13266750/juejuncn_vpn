@@ -21,11 +21,13 @@ import (
 // receives only a stored source and must enforce the HTTPS transport policy.
 // Features must come from acceptance evidence for the exact selected release.
 type ManagedOptions struct {
-	Fetch        func(context.Context, catalog.Source) ([]byte, error)
-	Features     func(engine.Kind, string) render.Features
-	UDPAvailable bool
-	Hooks        engine.Hooks
-	Now          func() time.Time
+	// ChooseArchive is a native user gesture. No path crosses the bridge.
+	ChooseArchive func(context.Context, string) (string, error)
+	Fetch         func(context.Context, catalog.Source) ([]byte, error)
+	Features      func(engine.Kind, string) render.Features
+	UDPAvailable  bool
+	Hooks         engine.Hooks
+	Now           func() time.Time
 	// Require opt-in, verified release capability and separate evidence
 	// that this exact controller is isolated from local proxy clients.
 	ConfirmObservation bool
@@ -36,6 +38,7 @@ type managedCatalog interface {
 	Load() (catalog.Snapshot, error)
 	Revision(uint64) (catalog.Snapshot, error)
 	Save(catalog.Snapshot) (catalog.Commit, error)
+	Restore(catalog.Snapshot, func() error) (catalog.Commit, error)
 	Close() error
 }
 
@@ -99,6 +102,7 @@ type managedRun struct {
 }
 
 type managedPreview struct {
+	restore   *restoreFile
 	id        string
 	cursor    ManagedCursor
 	expires   time.Time
@@ -133,6 +137,7 @@ type ManagedCoordinator struct {
 	runtime     string
 
 	cursor                      ManagedCursor
+	restoredRevision            uint64
 	selection                   ManagedSelection
 	lastGood                    managedTarget
 	live                        *managedRun
@@ -278,6 +283,9 @@ func (m *ManagedCoordinator) block(p Issue, frozen bool) {
 func (m *ManagedCoordinator) invalidateLocked() {
 	if m.preview != nil {
 		m.preview.timer.Stop()
+		if m.preview.restore != nil {
+			m.preview.restore.file.Close()
+		}
 		m.preview = nil
 	}
 }
@@ -488,7 +496,7 @@ func (m *ManagedCoordinator) publishLocked(j *managedJob, preview *managedPrevie
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.preview == preview {
-			m.preview = nil
+			m.invalidateLocked()
 		}
 	})
 	m.preview = preview
@@ -497,6 +505,8 @@ func (m *ManagedCoordinator) publishLocked(j *managedJob, preview *managedPrevie
 
 func (p *managedPreview) accepts(action string) bool {
 	switch action {
+	case "restore":
+		return p.restore != nil && p.candidate != nil
 	case "confirm":
 		return p.plan != nil
 	case "tun_confirm":
@@ -522,10 +532,13 @@ func (m *ManagedCoordinator) consume(j *managedJob, id string) (*managedPreview,
 	if p == nil || p.id != id || p.cursor != j.cursor || !p.accepts(j.name) {
 		return nil, managedIssue("preview_expired")
 	}
-	m.invalidateLocked()
 	if !now.Before(p.expires) || now.Before(p.expires.Add(-time.Minute)) {
+		m.invalidateLocked()
 		return nil, managedIssue("preview_expired")
 	}
+	// Transfer ownership (including any open file) to the consumer.
+	p.timer.Stop()
+	m.preview = nil
 	return p, Issue{}
 }
 

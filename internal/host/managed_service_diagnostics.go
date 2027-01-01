@@ -71,22 +71,3 @@ func (s *ManagedService) ClearLogs(ctx context.Context, r ManagedRequest) Manage
 		return p
 	})
 }
-
-// M6 only. No dialogs, paths, export data, legacy archive parts or uploads.
-func (s *ManagedService) unavailable(r ManagedRequest) ManagedResult[bool] {
-	return managedChange(s, r, func(*ManagedCoordinator) Issue { return Issue{Code: "unavailable"} })
-}
-func (s *ManagedService) ExportDiagnostics(r ManagedRequest) ManagedResult[bool] {
-	return s.unavailable(r)
-}
-func (s *ManagedService) BackupPreview(r ManagedRequest) ManagedResult[bool] { return s.unavailable(r) }
-func (s *ManagedService) CreateBackup(r ManagedRequest) ManagedResult[bool]  { return s.unavailable(r) }
-func (s *ManagedService) RestoreChooseFile(r ManagedRequest) ManagedResult[bool] {
-	return s.unavailable(r)
-}
-func (s *ManagedService) RestoreProgress(r ManagedRequest) ManagedResult[bool] {
-	return s.unavailable(r)
-}
-func (s *ManagedService) RestoreCancel(r ManagedRequest) ManagedResult[bool] { return s.unavailable(r) }
-func (s *ManagedService) ApplyRestore(r ManagedRequest) ManagedResult[bool]  { return s.unavailable(r) }
-func (s *ManagedService) RestoreStatus(r ManagedRequest) ManagedResult[bool] { return s.unavailable(r) }
