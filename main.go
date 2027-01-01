@@ -99,6 +99,8 @@ func run() error {
 		return err
 	}
 	app.RegisterService(application.NewService(service))
+	managed := host.NewManagedService(service, host.ManagedOptions{})
+	app.RegisterService(application.NewService(managed))
 	w := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: title, URL: "/", Width: 1080, Height: 780, MinWidth: 380, MinHeight: 520,
 		DefaultContextMenuDisabled: true, ZoomControlEnabled: true,

@@ -72,6 +72,8 @@ type ManagedSnapshot struct {
 	ObservationEnabled                bool
 	Operation, OperationID            string
 	Problem, Recovery, Rollback       Issue
+	ProxyActive                       bool
+	ProxyWarning, TunWarning          Issue
 }
 
 type managedJob struct {
@@ -100,6 +102,7 @@ type managedPreview struct {
 	cursor    ManagedCursor
 	expires   time.Time
 	candidate *catalog.Snapshot
+	action    string
 	plan      *ManagedPlanPreview
 	test      *TestPreview
 	proxy     *managedProxyPlan
@@ -129,6 +132,7 @@ type ManagedCoordinator struct {
 	runtime     string
 
 	cursor                      ManagedCursor
+	selection                   ManagedSelection
 	lastGood                    managedTarget
 	live                        *managedRun
 	preview                     *managedPreview
@@ -180,17 +184,21 @@ func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOpti
 	case registry == nil:
 		m.block(managedIssue("version_unverified"), true)
 	default:
-		store, err := catalog.Open(app)
-		if err != nil {
-			m.block(managedStorageIssue(err), true)
-		} else {
-			m.store = store
-			if p := m.initManaged(filepath.Join(app, "managed", "v1")); p.Code != "" {
-				m.block(p, true)
-			}
-		}
+		m.openCatalog(app)
 	}
 	return m, Issue{}
+}
+
+func (m *ManagedCoordinator) openCatalog(app string) {
+	store, err := catalog.Open(app)
+	if err != nil {
+		m.block(managedStorageIssue(err), true)
+		return
+	}
+	m.store = store
+	if p := m.initManaged(filepath.Join(app, "managed", "v1")); p.Code != "" {
+		m.block(p, true)
+	}
 }
 
 func newManaged(base string, store managedCatalog, reg managedRegistry, supervisor managedEngine, opts ManagedOptions) (*ManagedCoordinator, Issue) {
@@ -223,6 +231,7 @@ func (m *ManagedCoordinator) initManaged(base string) Issue {
 	}
 	m.probeSlots = make(chan struct{}, testConcurrency)
 	m.cursor = ManagedCursor{catalog.NewID(), s.Revision}
+	m.selection = selectionOf(s)
 	record, err := m.journal.read()
 	m.record = record
 	good := record.lastGood()
@@ -279,8 +288,13 @@ func (m *ManagedCoordinator) rotateLocked() {
 func (m *ManagedCoordinator) Snapshot() ManagedSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.snapshotLocked()
+}
+
+func (m *ManagedCoordinator) snapshotLocked() ManagedSnapshot {
 	v := m.engine.Snapshot()
 	out := ManagedSnapshot{ManagedCursor: m.cursor, LastGoodRevision: m.lastGood.Revision, Closed: m.closed,
+		ProxyActive: m.proxy.owner != nil && m.proxy.warning.Code == "", ProxyWarning: m.proxy.warning, TunWarning: m.tunWarning,
 		Phase: v.Phase, Problem: m.problem, Recovery: m.recovery, Rollback: m.rollback, RolledBack: m.rolledBack, Stale: true}
 	if m.job != nil {
 		out.Operation, out.OperationID = m.job.name, m.job.id
@@ -471,19 +485,35 @@ func (m *ManagedCoordinator) publishLocked(j *managedJob, preview *managedPrevie
 	return Issue{}
 }
 
+func (p *managedPreview) accepts(action string) bool {
+	switch action {
+	case "confirm":
+		return p.plan != nil
+	case "tun_confirm":
+		return p.tun != nil
+	case "test":
+		return p.test != nil
+	case "proxy_takeover":
+		return p.proxy != nil
+	case "save":
+		// M3's internal CommitImport handles both new and refreshed sources.
+		return p.candidate != nil && (p.action == "import" || p.action == "update")
+	case "import", "update", "routes":
+		return p.candidate != nil && p.action == action
+	}
+	return false
+}
+
 func (m *ManagedCoordinator) consume(j *managedJob, id string) (*managedPreview, Issue) {
 	now := m.opts.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.preview
-	if p == nil || p.id != id || p.cursor != j.cursor ||
-		!((j.name == "confirm" && p.plan != nil) || (j.name == "save" && p.candidate != nil) ||
-			(j.name == "tun_confirm" && p.tun != nil) ||
-			(j.name == "test" && p.test != nil) || (j.name == "proxy_takeover" && p.proxy != nil)) {
+	if p == nil || p.id != id || p.cursor != j.cursor || !p.accepts(j.name) {
 		return nil, managedIssue("preview_expired")
 	}
 	m.invalidateLocked()
-	if !now.Before(p.expires) {
+	if !now.Before(p.expires) || now.Before(p.expires.Add(-time.Minute)) {
 		return nil, managedIssue("preview_expired")
 	}
 	return p, Issue{}
@@ -552,6 +582,10 @@ func (m *ManagedCoordinator) Close() error {
 }
 
 func (m *ManagedCoordinator) shutdownManaged(ctx context.Context, generation string, closing bool) Issue {
+	return m.shutdownAt(ctx, generation, closing, nil)
+}
+
+func (m *ManagedCoordinator) shutdownAt(ctx context.Context, generation string, closing bool, revision *uint64) Issue {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -560,6 +594,10 @@ func (m *ManagedCoordinator) shutdownManaged(ctx context.Context, generation str
 	if (!closing || generation != "") && generation != m.cursor.Generation {
 		m.mu.Unlock()
 		return managedIssue("stale_generation")
+	}
+	if revision != nil && *revision != m.cursor.Revision {
+		m.mu.Unlock()
+		return managedIssue("revision_conflict")
 	}
 	if prev := m.drain; prev != nil {
 		m.mu.Unlock()

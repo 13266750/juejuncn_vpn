@@ -96,3 +96,10 @@ func (s *Supervisor) Events() []Event {
 	}
 	return entries
 }
+
+// ClearEvents only drops classified events. It never stops pipe drainage.
+func (s *Supervisor) ClearEvents() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.log = eventLog{}
+}

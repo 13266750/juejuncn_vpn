@@ -22,6 +22,9 @@ type ManagedPlanPreview struct {
 }
 
 func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (render.Version, Issue) {
+	if m.registry == nil {
+		return render.Version{}, managedIssue("version_unverified")
+	}
 	s, i := m.registry.Installed(ctx, kind)
 	if ctx.Err() != nil {
 		return render.Version{}, managedIssue("canceled")

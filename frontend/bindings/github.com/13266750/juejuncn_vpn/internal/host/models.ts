@@ -71,12 +71,34 @@ export interface Connection {
     "rates": Rates;
 }
 
+export interface ConnectionPage {
+    "status": SampleStatus;
+    "offset": number;
+    "total": number;
+    "truncated": boolean;
+    "items": ConnectionView[] | null;
+}
+
+export interface ConnectionView {
+    "protocol": string;
+    "outbound": string;
+    "durationMs": string;
+    "upload": string;
+    "download": string;
+}
+
 export interface Connections {
     "running": boolean;
     "updatedAtMs": number;
     "mayBeStale": boolean;
     "atLimit": boolean;
     "items": Connection[] | null;
+}
+
+export interface CoreCapabilities {
+    "verified": boolean;
+    "observation": boolean;
+    "tun": boolean;
 }
 
 /**
@@ -128,6 +150,13 @@ export interface CoreTransfer {
     "issue": Issue;
 }
 
+export interface DiagnosticView {
+    "runtime": RuntimeView;
+    "catalogOpen": boolean;
+    "registryOpen": boolean;
+    "logsAvailable": boolean;
+}
+
 export interface Entry {
     "at": string;
     "operation": string;
@@ -173,6 +202,26 @@ export interface Group {
     "importRoute": boolean;
 }
 
+export interface GroupInput {
+    "profileId": string;
+    "id": string;
+    "name": string;
+    "members": string[] | null;
+    "selected": string;
+}
+
+export interface GroupSelection {
+    "groupId": string;
+    "nodeId": string;
+}
+
+export interface GroupView {
+    "id": string;
+    "label": string;
+    "selected": string;
+    "members": string[] | null;
+}
+
 export interface Impact {
     "generation": string;
     "deleteGroup": boolean;
@@ -185,12 +234,50 @@ export interface Impact {
     "mayAffectRoutes": boolean;
 }
 
+export interface ImportDelta {
+    "added": number;
+    "kept": number;
+    "removed": number;
+    "duplicates": number;
+    "unsupported": number;
+    "invalidReferences": number;
+}
+
+/**
+ * Input is consumed once. No input shape is embedded in a result.
+ */
+export interface ImportInput {
+    "format": string;
+    "name": string;
+    "text": string;
+    "subscription": string;
+    "updateProfile": string;
+    "validOnly": boolean;
+    "nodesOnly": boolean;
+}
+
+export interface ImportPreview {
+    "id": string;
+    "expiresAt": string;
+    "changes": ImportDelta[] | null;
+    "profile": ProfileView;
+    "nodes": NodeView[] | null;
+    "groups": GroupView[] | null;
+}
+
 export interface ImportReport {
     "groupId": number;
     "queued": boolean;
     "imported": number;
     "failed": number;
     "warned": number;
+}
+
+export interface InstalledView {
+    "version": string;
+    "size": string;
+    "installedAt": string;
+    "capabilities": CoreCapabilities;
 }
 
 /**
@@ -240,6 +327,71 @@ export interface Logs {
     "more": boolean;
 }
 
+export interface ManagedCoreSnapshot {
+    "kind": string;
+    "revision": number;
+    "selected": string;
+    "installed": InstalledView[] | null;
+}
+
+export interface ManagedIssue {
+    "code": string;
+    "detail": string;
+    "status": number;
+    "retryable": boolean;
+    "hint": string;
+}
+
+export interface ManagedLogEvent {
+    "at": string;
+    "kind": string;
+    "phase": string;
+    "code": string;
+    "lines": string;
+}
+
+export interface ManagedProxyView {
+    "scope": string;
+    "services": string[] | null;
+    "selected": string[] | null;
+    "active": boolean;
+    "external": boolean;
+    "pending": boolean;
+    "hasBypass": boolean;
+    "host": string;
+    "port": number;
+    "warning": ManagedIssue;
+}
+
+export interface ManagedRequest {
+    "generation": string;
+    "requestId": number;
+    "expectedRevision": number;
+}
+
+export interface ManagedResult<T> {
+    "generation": string;
+    "requestId": number;
+    "data": T | null;
+    "issue": ManagedIssue;
+}
+
+export interface ManagedSelection {
+    "profileId": string;
+    "final": string;
+    "groups": GroupSelection[] | null;
+}
+
+export interface ManagedSettings {
+    "http": number;
+    "socks": number;
+    "clashApi": number;
+    "stats": number;
+    "dns": string;
+    "logLevel": string;
+    "observe": boolean;
+}
+
 /**
  * Explicit host projections. Structural conversions below fail to compile
  * if a business type grows a new (possibly private) field.
@@ -258,6 +410,31 @@ export interface Node {
     "restartNeeded": boolean;
 }
 
+export interface NodeView {
+    "id": string;
+    "label": string;
+    "protocol": string;
+    "engines": number;
+}
+
+export interface PlanPreview {
+    "id": string;
+    "expiresAt": string;
+    "revision": number;
+    "profileId": string;
+    "kind": string;
+    "version": string;
+    "compatible": number;
+    "nodes": number;
+    "rules": number;
+    "http": number;
+    "socks": number;
+    "observe": boolean;
+    "observation": ManagedIssue;
+    "disconnect": boolean;
+    "impact": string;
+}
+
 export interface Profile {
     "id": number;
     "groupId": number;
@@ -269,6 +446,30 @@ export interface Profile {
     "latencyState": string;
     "downloadBitsPerSec": number;
     "uploadBitsPerSec": number;
+}
+
+export interface ProfileView {
+    "id": string;
+    "label": string;
+    "formatLock": string;
+    "preference": string;
+    "revision": number;
+    "sourceIds": string[] | null;
+    "selected": boolean;
+    "nodes": number;
+    "groups": number;
+    "rules": number;
+}
+
+export interface ProxyPlanView {
+    "id": string;
+    "expiresAt": string;
+    "scope": string;
+    "host": string;
+    "port": number;
+    "services": string[] | null;
+    "hasBypass": boolean;
+    "impact": string;
 }
 
 export interface ProxyState {
@@ -289,6 +490,22 @@ export interface ProxyState {
 export interface Rates {
     "upBytesPerSec": number;
     "downBytesPerSec": number;
+}
+
+export interface ReleaseList {
+    "kind": string;
+    "expiresAt": string;
+    "items": ReleaseView[] | null;
+    "truncated": boolean;
+}
+
+export interface ReleaseView {
+    "version": string;
+    "tag": string;
+    "size": string;
+    "publishedAt": string;
+    "capabilities": CoreCapabilities;
+    "blocked": ManagedIssue;
 }
 
 export interface RestoreArchive {
@@ -405,12 +622,80 @@ export interface RouteDetail {
     "dns"?: RouteDNS | null;
 }
 
+export interface RoutePreview {
+    "id": string;
+    "expiresAt": string;
+    "previousCount": number;
+    "routes": RouteView;
+}
+
 export interface RouteState {
     "routes": Route[] | null;
     "node"?: Node | null;
     "routeKnown": boolean;
     "source": string;
     "groupRouteId"?: number | null;
+}
+
+export interface RouteView {
+    "profileId": string;
+    "revision": number;
+    "rules": RuleView[] | null;
+    "final": string;
+    "compatible": number;
+    "warning": ManagedIssue;
+}
+
+/**
+ * A positive index reuses a predicate from this profile at expectedRevision.
+ * The bound view never exposes the old domain or network.
+ */
+export interface RuleInput {
+    "index": number;
+    "match": string;
+    "value": string;
+    "target": string;
+}
+
+export interface RuleView {
+    "index": number;
+    "match": string;
+    "target": string;
+}
+
+export interface RuntimeView {
+    "generation": string;
+    "revision": number;
+    "runningRevision": number;
+    "lastGoodRevision": number;
+    "phase": string;
+    "kind": string;
+    "version": string;
+    "runningProfileId": string;
+    "runningNodes": string[] | null;
+    "candidate": ManagedSelection;
+    "pending": boolean;
+    "mode": string;
+    "host": string;
+    "http": number;
+    "socks": number;
+    "verified": boolean;
+    "mixed": boolean;
+    "clashApi": boolean;
+    "stats": boolean;
+    "tun": boolean;
+    "stale": boolean;
+    "closed": boolean;
+    "rolledBack": boolean;
+    "observing": boolean;
+    "proxyActive": boolean;
+    "operation": string;
+    "operationId": string;
+    "problem": ManagedIssue;
+    "recovery": ManagedIssue;
+    "rollback": ManagedIssue;
+    "proxyWarning": ManagedIssue;
+    "tunWarning": ManagedIssue;
 }
 
 export interface Sample {
@@ -423,6 +708,23 @@ export interface Sample {
     "job": Job | null;
     "profiles": Profile[] | null;
     "testIssue": Issue;
+}
+
+export interface SampleStatus {
+    "revision": number;
+    "source": string;
+    "at": string;
+    "available": boolean;
+    "stale": boolean;
+    "code": string;
+    "reason": string;
+}
+
+export interface SelectionView {
+    "kind": string;
+    "version": string;
+    "revision": number;
+    "warning": ManagedIssue;
 }
 
 export interface Setting {
@@ -492,15 +794,81 @@ export interface Snapshot {
     "killSwitchPrivilegeWarning": boolean;
 }
 
+export interface SourceView {
+    "id": string;
+    "label": string;
+    "kind": string;
+    "updated": string;
+    "profileIds": string[] | null;
+}
+
+export interface TestItemView {
+    "nodeId": string;
+    "scope": string;
+    "stage": string;
+    "code": string;
+    "viaProxy": boolean;
+    "latencyMs": number | null;
+}
+
+export interface TestJobView {
+    "id": string;
+    "runningRevision": number;
+    "kind": string;
+    "state": string;
+    "results": TestItemView[] | null;
+}
+
+export interface TestPlanView {
+    "id": string;
+    "kind": string;
+    "nodeIds": string[] | null;
+    "runningRevision": number;
+    "expiresAt": string;
+    "privacy": string;
+}
+
 export interface Traffic {
     "fromSec": number;
     "toSec": number;
     "items": Usage[] | null;
 }
 
+export interface TrafficView {
+    "status": SampleStatus;
+    "uploadTotal": string;
+    "downloadTotal": string;
+    "uploadBps": string;
+    "downloadBps": string;
+}
+
+export interface TransferView {
+    "jobId": string;
+    "kind": string;
+    "version": string;
+    "phase": string;
+    "doneBytes": string;
+    "totalBytes": string;
+    "revision": number;
+    "active": boolean;
+    "issue": ManagedIssue;
+    "warning": ManagedIssue;
+}
+
 export interface TunChange {
     "current"?: TunStatus | null;
     "readback": Issue;
+}
+
+export interface TunPlanView {
+    "id": string;
+    "expiresAt": string;
+    "enable": boolean;
+    "disconnect": boolean;
+    "runningRevision": number;
+    "kind": string;
+    "version": string;
+    "impact": string;
 }
 
 export interface TunStatus {
@@ -516,6 +884,18 @@ export interface TunStatus {
     "killSwitchError": string;
     "tunPrivilegeWarning": boolean;
     "killSwitchPrivilegeWarning": boolean;
+}
+
+export interface TunView {
+    "enabled": boolean;
+    "available": boolean;
+    "pending": boolean;
+    "approved": boolean;
+    "elevated": boolean;
+    "resourcesReady": boolean;
+    "kind": string;
+    "version": string;
+    "warning": ManagedIssue;
 }
 
 export interface Update {

@@ -25,6 +25,8 @@ type ManagedImportPreview struct {
 	ExpiresAt time.Time
 	Changes   []importer.Changes
 	Profile   catalog.ProfileView
+	SourceIDs []string
+	Selected  bool
 }
 
 func profileIndex(s catalog.Snapshot, id string) int {
@@ -73,7 +75,7 @@ func (m *ManagedCoordinator) CatalogView() (catalog.View, Issue) {
 }
 
 func (m *ManagedCoordinator) PreviewImport(ctx context.Context, cursor ManagedCursor, inputs ...ManagedInput) (ManagedImportPreview, Issue) {
-	return m.previewSources(ctx, cursor, "", inputs)
+	return m.previewSources(ctx, cursor, "", inputs, nil)
 }
 
 // PreviewUpdate accepts only a saved profile ID. Locators, formats and the
@@ -82,10 +84,10 @@ func (m *ManagedCoordinator) PreviewUpdate(ctx context.Context, cursor ManagedCu
 	if profileID == "" {
 		return ManagedImportPreview{}, managedIssue("invalid_reference")
 	}
-	return m.previewSources(ctx, cursor, profileID, nil)
+	return m.previewSources(ctx, cursor, profileID, nil, nil)
 }
 
-func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedCursor, update string, inputs []ManagedInput) (out ManagedImportPreview, issue Issue) {
+func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedCursor, update string, inputs []ManagedInput, pasted map[string]string) (out ManagedImportPreview, issue Issue) {
 	j, p := m.begin(ctx, cursor, "import")
 	if p.Code != "" {
 		return out, p
@@ -107,6 +109,9 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 		if i < 0 || len(base.Profiles[i].SourceIDs) == 0 {
 			return out, managedIssue("invalid_reference")
 		}
+		if len(pasted) != 0 && len(pasted) != len(base.Profiles[i].SourceIDs) {
+			return out, managedIssue("source_conflict")
+		}
 		for _, id := range base.Profiles[i].SourceIDs {
 			n := slices.IndexFunc(base.Sources, func(src catalog.Source) bool { return src.ID == id })
 			if n < 0 {
@@ -114,7 +119,14 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 			}
 			src := base.Sources[n]
 			sources = append(sources, src)
-			inputs = append(inputs, ManagedInput{Options: importer.Options{Format: src.Kind, Name: src.Alias, Subscription: src.Locator}})
+			in := ManagedInput{Options: importer.Options{Format: src.Kind, Name: src.Alias, Subscription: src.Locator}}
+			if len(pasted) != 0 {
+				if pasted[id] == "" || len(pasted[id]) > catalog.MaxBytes {
+					return out, managedIssue("input_limit")
+				}
+				in.Data = []byte(pasted[id])
+			}
+			inputs = append(inputs, in)
 		}
 		if len(inputs) == 1 {
 			inputs[0].Options.UpdateProfile = update
@@ -243,8 +255,14 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 		at = profileIndex(next, id)
 	}
 	out.Profile = next.View().Profiles[at]
+	out.SourceIDs = slices.Clone(next.Profiles[at].SourceIDs)
+	out.Selected = next.Active.ProfileID == out.Profile.ID
 	out.ID, out.ExpiresAt = j.id, m.opts.Now().Add(time.Minute)
-	return out, m.publish(j, &managedPreview{expires: out.ExpiresAt, candidate: &next})
+	action := "import"
+	if update != "" {
+		action = "update"
+	}
+	return out, m.publish(j, &managedPreview{expires: out.ExpiresAt, candidate: &next, action: action})
 }
 
 // A merged subscription is a single local selector. Refuse to flatten a
@@ -331,8 +349,12 @@ func mergeSources(base catalog.Snapshot, update string, parts []catalog.Snapshot
 	return next, at, Issue{}
 }
 
-func (m *ManagedCoordinator) CommitImport(ctx context.Context, cursor ManagedCursor, id string) (issue Issue) {
-	j, p := m.begin(ctx, cursor, "save")
+func (m *ManagedCoordinator) CommitImport(ctx context.Context, cursor ManagedCursor, id string) Issue {
+	return m.commitCandidate(ctx, cursor, id, "save")
+}
+
+func (m *ManagedCoordinator) commitCandidate(ctx context.Context, cursor ManagedCursor, id, action string) (issue Issue) {
+	j, p := m.begin(ctx, cursor, action)
 	if p.Code != "" {
 		return p
 	}
@@ -394,6 +416,7 @@ func (m *ManagedCoordinator) saveManaged(j *managedJob, s catalog.Snapshot) Issu
 	m.invalidateLocked()
 	if readErr == nil {
 		m.cursor.Revision = read.Revision
+		m.selection = selectionOf(read)
 	}
 	if err != nil || readErr != nil || read.Revision != s.Revision || result.Revision != s.Revision {
 		m.recovery, m.frozen = managedIssue("commit_unconfirmed"), true
