@@ -1,6 +1,7 @@
 package host
 
 import (
+	"strconv"
 	"sync"
 
 	"github.com/13266750/juejuncn_vpn/internal/catalog"
@@ -60,7 +61,7 @@ type ManagedResult[T any] struct {
 }
 
 // Rebuild even nested issues from local tables. Never trust caller-supplied
-// detail, hint, status, retry flags, or a backend's free-form error.
+// detail, hint, retry flags, or a backend's free-form error.
 func publicIssue(p Issue) ManagedIssue {
 	if p.Code == "" {
 		return ManagedIssue{}
@@ -81,6 +82,10 @@ func publicIssue(p Issue) ManagedIssue {
 		}
 	}
 	out := ManagedIssue{Code: local.Code, Hint: local.Hint, Retryable: local.Retryable}
+	if status := sourceStatus(p.Status); status.failed() && status.Error() == p.Code {
+		out.Status = p.Status
+		out.Hint += " · HTTP " + strconv.Itoa(p.Status)
+	}
 	if knownProxyCode(sysproxy.Code(p.Cause)) {
 		out.Detail = p.Cause
 	}

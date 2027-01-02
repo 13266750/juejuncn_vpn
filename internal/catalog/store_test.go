@@ -138,6 +138,7 @@ func TestProtectedPersistence(t *testing.T) {
 	}
 	defer s.Close()
 	n := sample()
+	n.Sources[0].Locator = "https://offline.invalid/sample"
 	if runtime.GOOS != "windows" {
 		if _, e = s.Save(n); !errors.Is(e, ErrProtection) {
 			t.Fatal("plaintext fallback")
@@ -166,6 +167,59 @@ func TestProtectedPersistence(t *testing.T) {
 		if e != nil || bytes.Contains(b, []byte(marker)) || local.CheckPrivate(filepath.Join(s.root.Name(), name), false) != nil {
 			t.Fatal("unprotected data")
 		}
+	}
+}
+
+func TestLocalLinkStorage(t *testing.T) {
+	s := newStore(t)
+	n := sample()
+	const address = "https://offline.invalid/sample?a=1&b=2"
+	const link = "trojan://fixture@offline.invalid:443?security=tls#demo"
+	n.Sources[0].Locator = address
+	n.Profiles[0].Nodes[0].ShareLink = link
+	n.Profiles[0].Nodes[0].Auth = "fixture"
+	save(t, s, n)
+	head, err := s.head()
+	if err != nil {
+		t.Fatal("head")
+	}
+	name := head.Keep[0].file()
+	data, err := s.root.ReadFile(name)
+	if err != nil || !bytes.Contains(data, []byte(address)) || !bytes.Contains(data, []byte(link)) ||
+		bytes.Contains(data, []byte(marker)) || local.CheckPrivate(filepath.Join(s.root.Name(), name), false) != nil {
+		t.Fatal("only links should be visible in local storage")
+	}
+	loaded, err := s.Load()
+	if err != nil || loaded.Sources[0].Locator != address || loaded.Profiles[0].Nodes[0].ShareLink != link {
+		t.Fatal("links did not round trip")
+	}
+	view, err := json.Marshal(loaded)
+	if err != nil || bytes.Contains(view, []byte("offline.invalid")) {
+		t.Fatal("link in public view")
+	}
+	data[bytes.Index(data, []byte(address))+len(address)-1] = '3'
+	if s.root.WriteFile(name, data, 0600) != nil {
+		t.Fatal("fixture")
+	}
+	if _, err = s.Load(); !errors.Is(err, ErrIntegrity) {
+		t.Fatal("modified address accepted")
+	}
+}
+
+func TestLegacyProtectedRevision(t *testing.T) {
+	s := newStore(t)
+	n := sample()
+	ref := reference{n.Revision, NewID()}
+	data, err := encode(ref, n)
+	if err != nil {
+		t.Fatal("legacy record")
+	}
+	if _, err := s.stage(ref.file(), data); err != nil {
+		t.Fatal("legacy stage")
+	}
+	got, err := s.loadRef(ref)
+	if err != nil || got.Sources[0].Locator != n.Sources[0].Locator || got.Profiles[0].Nodes[0].ShareLink != "" {
+		t.Fatal("legacy revision unavailable")
 	}
 }
 

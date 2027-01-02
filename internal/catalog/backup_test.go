@@ -8,16 +8,17 @@ import (
 
 func TestBackupProtectionIsolation(t *testing.T) {
 	s := sample()
+	s.Profiles[0].Nodes[0].ShareLink = "trojan://fixture@offline.invalid:443?security=tls#demo"
 	protect := testProtection(t)
 	data, err := sealBackup(s, protect)
-	if err != nil || bytes.Contains(data, []byte(marker)) {
+	if err != nil || bytes.Contains(data, []byte(marker)) || bytes.Contains(data, []byte("offline.invalid")) {
 		t.Fatal("seal")
 	}
 	if _, err = openBackup(data, testProtection(t)); !errors.Is(err, ErrProtection) {
 		t.Fatal("wrong protection scope")
 	}
 	restored, err := openBackup(data, protect)
-	if err != nil || restored.Profiles[0].Nodes[0].Auth != marker {
+	if err != nil || restored.Profiles[0].Nodes[0].Auth != marker || restored.Profiles[0].Nodes[0].ShareLink != s.Profiles[0].Nodes[0].ShareLink {
 		t.Fatal("open")
 	}
 	plain, _ := encode(reference{1, NewID()}, s)

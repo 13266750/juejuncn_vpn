@@ -220,6 +220,11 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 			return out, managedIssue("source_timeout")
 		}
 		if f.err != nil {
+			if status, ok := f.err.(sourceStatus); ok {
+				issue := managedIssue(status.Error())
+				issue.Status = int(status)
+				return out, issue
+			}
 			if failure, ok := f.err.(sourceFailure); ok {
 				return out, managedIssue(string(failure))
 			}
@@ -268,7 +273,7 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 	if update != "" {
 		action = "update"
 	}
-	return out, m.publish(j, &managedPreview{expires: out.ExpiresAt, candidate: &next, action: action})
+	return out, m.publish(j, &managedPreview{expires: out.ExpiresAt, candidate: &next, importProfile: out.Profile.ID, action: action})
 }
 
 // A merged subscription is a single local selector. Refuse to flatten a

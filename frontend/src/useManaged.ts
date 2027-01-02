@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { idle, ready, recovery, request, requiresReadback, type Call, type ManagedAPI,
   type ManagedResult, type Page, type RuntimeView } from './managed'
 
-type Message = { error?: string; success?: string }
+type Message = { error?: string; status?: number; success?: string }
 type Options = { inspect?: boolean; interrupt?: boolean; recover?: boolean }
 type Reply<T> = { data: T | null; error: string }
 function cancelRead(p?: Promise<unknown>) {
@@ -137,7 +137,7 @@ export function useManaged(api: ManagedAPI, page: Page) {
       }
       const error = out.issue.code || (data === null || data === false ? 'invalid_response' : '')
       if (error) {
-        notify({ error })
+        notify({ error, status: out.issue.status })
         // Keep import deltas on parse errors. Rereading the whole catalog
         // here would unmount the form and discard that evidence.
         reload = !inspect || requiresReadback(error)

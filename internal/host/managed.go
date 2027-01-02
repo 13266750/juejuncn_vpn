@@ -110,17 +110,18 @@ type managedRun struct {
 }
 
 type managedPreview struct {
-	restore   *restoreFile
-	id        string
-	cursor    ManagedCursor
-	expires   time.Time
-	candidate *catalog.Snapshot
-	action    string
-	plan      *ManagedPlanPreview
-	test      *TestPreview
-	proxy     *managedProxyPlan
-	tun       *managedTunPlan
-	timer     *time.Timer
+	restore       *restoreFile
+	id            string
+	cursor        ManagedCursor
+	expires       time.Time
+	candidate     *catalog.Snapshot
+	importProfile string
+	action        string
+	plan          *ManagedPlanPreview
+	test          *TestPreview
+	proxy         *managedProxyPlan
+	tun           *managedTunPlan
+	timer         *time.Timer
 }
 
 // ManagedCoordinator owns a single writer slot, one preview and one process

@@ -2,9 +2,11 @@ package catalog
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,19 +48,37 @@ type pointer struct {
 }
 type graph Snapshot // exclude the public JSON marshaler
 type record struct {
-	ID      string
-	Data    graph
-	Secrets map[string]string
+	ID         string
+	Data       graph
+	Secrets    map[string]string
+	ShareLinks map[string]string `json:",omitempty"`
 }
 
 func encode(r reference, s Snapshot) ([]byte, error) {
-	rec := record{ID: r.ID, Data: graph(s), Secrets: map[string]string{}}
+	return encodeRecord(r, s, nil)
+}
+
+// Full backups and old revisions use the self-contained record. New local
+// revisions keep only the display links outside the protected graph.
+func encodeRecord(r reference, s Snapshot, links map[string]string) ([]byte, error) {
+	rec := record{ID: r.ID, Data: graph(s), Secrets: map[string]string{}, ShareLinks: map[string]string{}}
 	for _, src := range s.Sources {
-		rec.Secrets[src.ID] = src.Locator
+		if links != nil {
+			links[src.ID] = src.Locator
+		} else {
+			rec.Secrets[src.ID] = src.Locator
+		}
 	}
 	for _, p := range s.Profiles {
 		for _, n := range p.Nodes {
 			rec.Secrets[n.ID] = n.Auth
+			if n.ShareLink != "" {
+				if links != nil {
+					links[n.ID] = n.ShareLink
+				} else {
+					rec.ShareLinks[n.ID] = n.ShareLink
+				}
+			}
 		}
 	}
 	b, err := json.Marshal(rec)
@@ -69,6 +89,10 @@ func encode(r reference, s Snapshot) ([]byte, error) {
 }
 
 func decode(r reference, b []byte) (Snapshot, error) {
+	return decodeRecord(r, b, nil)
+}
+
+func decodeRecord(r reference, b []byte, links map[string]string) (Snapshot, error) {
 	var rec record
 	if json.Unmarshal(b, &rec) != nil || rec.ID != r.ID || rec.Data.Revision != r.Revision {
 		return Snapshot{}, ErrIntegrity
@@ -77,18 +101,29 @@ func decode(r reference, b []byte) (Snapshot, error) {
 	for i := range s.Sources {
 		src := &s.Sources[i]
 		src.Locator = rec.Secrets[src.ID]
+		if links != nil {
+			src.Locator = links[src.ID]
+		}
 	}
 	for _, p := range s.Profiles {
 		for i := range p.Nodes {
 			n := &p.Nodes[i]
 			n.Auth = rec.Secrets[n.ID]
+			n.ShareLink = rec.ShareLinks[n.ID]
+			if links != nil {
+				n.ShareLink = links[n.ID]
+			}
 		}
 	}
 	if s.Validate() != nil {
 		return Snapshot{}, ErrIntegrity
 	}
-	canonical, err := encode(r, s)
-	if err != nil || !bytes.Equal(canonical, b) {
+	var check map[string]string
+	if links != nil {
+		check = make(map[string]string)
+	}
+	canonical, err := encodeRecord(r, s, check)
+	if err != nil || !bytes.Equal(canonical, b) || !maps.Equal(links, check) {
 		return Snapshot{}, ErrIntegrity
 	}
 	return s, nil
@@ -180,7 +215,7 @@ func (s *Store) openFile(name string, flags int) (*os.File, error) {
 	return f, nil
 }
 
-func (s *Store) read(name string, limit int) ([]byte, error) {
+func (s *Store) readFile(name string, limit int) ([]byte, error) {
 	f, err := s.openFile(name, os.O_RDONLY)
 	if err != nil {
 		return nil, err
@@ -189,6 +224,14 @@ func (s *Store) read(name string, limit int) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil || len(b) == 0 || len(b) > limit {
 		return nil, ErrIntegrity
+	}
+	return b, nil
+}
+
+func (s *Store) read(name string, limit int) ([]byte, error) {
+	b, err := s.readFile(name, limit)
+	if err != nil {
+		return nil, err
 	}
 	plain, err := s.protect(b, false)
 	if err != nil || len(plain) > maxPlain {
@@ -239,12 +282,55 @@ func (s *Store) head() (pointer, error) {
 	return h, nil
 }
 
+const linkHeader = "JV-LINKS-1\n"
+
+// One atomic revision file. Bind the visible JSON line to the protected
+// graph so editing or swapping links cannot redirect a later update.
+func (s *Store) sealRevision(r reference, next Snapshot) ([]byte, error) {
+	links := make(map[string]string)
+	data, err := encodeRecord(r, next, links)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.WriteString(linkHeader)
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(links) != nil || buf.Len()+len(data) > maxPlain {
+		return nil, ErrLimit
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	sealed, err := s.protect(append(sum[:], data...), true)
+	if err != nil {
+		return nil, err
+	}
+	return append(buf.Bytes(), sealed...), nil
+}
+
 func (s *Store) loadRef(r reference) (Snapshot, error) {
-	b, err := s.read(r.file(), maxSealed)
+	b, err := s.readFile(r.file(), maxSealed)
 	if err != nil {
 		return Snapshot{}, ErrIntegrity
 	}
-	return decode(r, b)
+	if !bytes.HasPrefix(b, []byte(linkHeader)) {
+		plain, err := s.protect(b, false)
+		if err != nil || len(plain) > maxPlain {
+			return Snapshot{}, ErrIntegrity
+		}
+		return decode(r, plain)
+	}
+	line, sealed, ok := bytes.Cut(b[len(linkHeader):], []byte{'\n'})
+	if !ok || len(sealed) == 0 {
+		return Snapshot{}, ErrIntegrity
+	}
+	plain, err := s.protect(sealed, false)
+	sum := sha256.Sum256(b[:len(b)-len(sealed)])
+	var links map[string]string
+	if err != nil || len(plain)+len(line) > maxSealed || !bytes.HasPrefix(plain, sum[:]) ||
+		json.Unmarshal(line, &links) != nil || links == nil {
+		return Snapshot{}, ErrIntegrity
+	}
+	return decodeRecord(r, plain[len(sum):], links)
 }
 
 // Load rereads the commit point and returns a freshly decoded, detached graph.
@@ -272,6 +358,18 @@ func (s *Store) stage(name string, plain []byte) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	info, err := s.stageFile(name, sealed)
+	if err != nil {
+		return info, err
+	}
+	b, err := s.read(name, maxSealed)
+	if err != nil || !bytes.Equal(b, plain) {
+		return info, ErrIntegrity
+	}
+	return info, nil
+}
+
+func (s *Store) stageFile(name string, sealed []byte) (os.FileInfo, error) {
 	if len(sealed) == 0 || len(sealed) > maxSealed {
 		return nil, ErrLimit
 	}
@@ -284,10 +382,6 @@ func (s *Store) stage(name string, plain []byte) (os.FileInfo, error) {
 	syncErr, closeErr := f.Sync(), f.Close()
 	if statErr != nil || writeErr != nil || syncErr != nil || closeErr != nil {
 		return info, ErrStorage
-	}
-	b, err := s.read(name, maxSealed)
-	if err != nil || !bytes.Equal(b, plain) {
-		return info, ErrIntegrity
 	}
 	return info, nil
 }
@@ -357,11 +451,11 @@ func (s *Store) save(next Snapshot, beforeCommit func() error) (Commit, error) {
 			return Commit{}, ErrConflict
 		}
 	}
-	data, err := encode(r, next)
+	data, err := s.sealRevision(r, next)
 	if err != nil {
 		return Commit{}, err
 	}
-	info, err := s.stage(r.file(), data)
+	info, err := s.stageFile(r.file(), data)
 	committed := false
 	defer func() {
 		if !committed {

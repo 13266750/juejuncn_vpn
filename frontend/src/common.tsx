@@ -2,8 +2,8 @@ import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } fr
 import { CircleAlert } from 'lucide-react'
 import { explain } from './managed'
 
-export function Notice({ code }: { code?: string }) {
-  return code ? <div role="alert" className="alert"><CircleAlert aria-hidden />{explain(code)}</div> : null
+export function Notice({ code, status }: { code?: string; status?: number }) {
+  return code ? <div role="alert" className="alert"><CircleAlert aria-hidden />{explain(code, status)}</div> : null
 }
 
 // Keep the native cancel path, including any pending-operation guard, on

@@ -76,6 +76,7 @@ type Source struct {
 }
 type Node struct {
 	ID, SourceID, Alias string
+	ShareLink           string `json:"-"`
 	// A portable restore preserves references, never a usable connection.
 	Missing bool `json:",omitempty"`
 	Connection

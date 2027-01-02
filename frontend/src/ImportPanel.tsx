@@ -2,13 +2,32 @@ import { useState, type FormEvent } from 'react'
 import { ClipboardPaste } from 'lucide-react'
 import { compatible, core, localName, privateInput, protocol, type ImportDelta, type ImportInput,
   type ImportPreview, type ProfileView, type SourceView } from './managed'
-import { usePreview, type Model } from './useManaged'
-import { Confirm, Facts } from './common'
+import { usePreview, useQuery, type Model } from './useManaged'
+import { Confirm, Facts, Notice } from './common'
 
 const formats = [['links', '分享链接'], ['clash', 'Clash YAML'], ['sing-box', 'sing-box JSON'], ['xray', 'Xray JSON']] as const
 export const formatName = (k: string) => formats.find(([key]) => key === k)?.[1] ?? '格式待核对'
 export const formatLock = (k: string) => k === 'auto' ? '无格式锁' : '格式锁定 ' + core(k)
 export const candidateNote = '已保存候选，请在首页预览并应用。'
+
+export function LinkText({ value }: { value?: string }) {
+  return value ? <code className="display-link" dir="ltr">{value}</code> : null
+}
+
+export function ProfileLinks({ m, profile, nodes, preview = '', showSources = true }: {
+  m: Model; profile: ProfileView; nodes: ImportPreview['nodes']; preview?: string; showSources?: boolean
+}) {
+  const links = useQuery(m, (a, r) => a.CatalogLinks(r, profile.id, preview), { key: profile.id + ':' + preview })
+  if (links.error) return <Notice code={links.error} />
+  if (links.loading) return <p>正在读取链接…</p>
+  const sources = showSources ? profile.sourceIds?.filter(id => links.data?.[id]) : []
+  const shared = nodes?.filter(n => links.data?.[n.id])
+  if (!sources?.length && !shared?.length) return null
+  return <div className="scope stack" aria-label="订阅与分享链接">
+    {sources?.map(id => <div key={id}>订阅地址<LinkText value={links.data?.[id]} /></div>)}
+    {shared?.map(n => <div key={n.id}>{localName(n.label, '节点')} · 分享链接<LinkText value={links.data?.[n.id]} /></div>)}
+  </div>
+}
 
 function Changes({ items }: { items: ImportDelta[] }) {
   return <div className="stack">{items.map((d, i) => <div key={i} className="counts">
@@ -69,8 +88,7 @@ export function ImportPanel({ m, profiles, update }: Props) {
       if (!subscription && !target && !input.name) return invalid('请填写配置名称。')
       if (subscription && !isSubscription(input.subscription)) return invalid('请使用不含用户信息和片段的 HTTPS 订阅地址。')
     }
-    // The only copy handed to the bridge is the one-shot argument. A receipt
-    // contains local indices and deltas only. Never retain the source in state.
+    // Clear raw input. Only validated links are read back for display.
     form.reset()
     const partial = await preview((a, r) => update
       ? a.PreviewUpdate(r, update.profile.id, Object.fromEntries(ids.map((id, i) => [id, contents[i]!])))
@@ -81,7 +99,8 @@ export function ImportPanel({ m, profiles, update }: Props) {
     <h2><ClipboardPaste aria-hidden />{update ? '更新订阅内容' : '导入配置'}</h2>
     <p>{update ? '请逐份粘贴此配置全部来源的最新正文，不会联网拉取。取消或预览失败会保留旧版本。'
       : subscription ? '只需填写可信的 HTTPS 订阅地址，点击「预览导入」获取正文。确认导入后才保存到本机。'
-      : '仅粘贴可信内容。名称和正文随预览一次提交，确认时只使用预览编号。界面仅显示本地编号。'}</p>
+      : '仅粘贴可信内容。名称和正文随预览一次提交，确认时只使用预览编号。'}</p>
+    <p>订阅地址和分享链接会以明文显示并保存在本机，可能包含访问凭据。请勿公开截图。</p>
     <form className="stack" autoComplete="off" onSubmit={submit} onReset={reset}>
       {!update && <>
         <div className="fields">
@@ -96,7 +115,7 @@ export function ImportPanel({ m, profiles, update }: Props) {
           {!target && <label className="field">配置名称<input name="name" required={!subscription} placeholder={subscription ? '选填' : undefined} maxLength={128} {...privateInput} /></label>}
         </div>
         {target && <p>仅可覆盖同格式的一次性配置，沿用已有名称。</p>}
-        {subscription && <><label className="field">HTTPS 订阅地址<input type="password" name="address" required {...privateInput} /></label>
+        {subscription && <><label className="field">HTTPS 订阅地址<textarea className="link-input" rows={2} name="address" required {...privateInput} /></label>
           <p>正文选填。留空时将直连订阅服务器，服务器可见当前公网地址。已粘贴正文时不会联网。不会自动更新。</p></>}
         {format === 'links' || format === 'clash' ? <div className="row">
           <label className="choice"><input type="checkbox" name="validOnly" />仅保留有效节点</label>
@@ -107,7 +126,7 @@ export function ImportPanel({ m, profiles, update }: Props) {
       {(update ? update.profile.sourceIds ?? [] : ['']).map((id, i) => {
         const src = update?.sources.find(s => s.id === id)
         return <label className="field" key={i}>{src ? localName(src.label, '来源') + ' · ' + formatName(src.kind) + ' 正文' : '配置正文'}
-          <textarea name={'body' + i} className="private-body" required={!subscription} rows={4} {...privateInput}
+          <textarea name={'body' + i} className={(src?.kind ?? format) === 'links' ? 'link-input' : 'private-body'} required={!subscription} rows={4} {...privateInput}
             placeholder={subscription ? '选填，留空时按订阅地址获取' : '粘贴后可预览，提交后正文将清空'} /></label>
       })}
       {error && <span role="alert" className="field-error">{error}</span>}
@@ -121,6 +140,7 @@ export function ImportPanel({ m, profiles, update }: Props) {
       <strong>{formatLock(plan.profile.formatLock)} · {plan.profile.sourceIds?.length ? '订阅来源' : '一次性配置'}</strong>
       <Facts rows={[['节点', plan.profile.nodes], ['分组', plan.profile.groups], ['规则', plan.profile.rules]]} />
       <Changes items={plan.changes ?? []} />
+      <ProfileLinks m={m} profile={plan.profile} nodes={plan.nodes} preview={plan.id} />
       <div className="scope">{plan.nodes?.map(n => <span key={n.id}>{localName(n.label, '节点')} · {protocol(n.protocol)} · {compatible(n.engines)}</span>)}</div>
       <p>使用系统 DNS，域名可能由本机解析。{update || target ? '确认后将替换旧内容，取消则保留。' : '仅保存，不自动启动。'}</p>
     </Confirm>}

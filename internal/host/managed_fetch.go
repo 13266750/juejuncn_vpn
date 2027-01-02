@@ -19,6 +19,21 @@ type sourceFailure string
 
 func (e sourceFailure) Error() string { return string(e) }
 
+// Keep only the number. The server controls the reason phrase and body.
+type sourceStatus int
+
+func (s sourceStatus) failed() bool {
+	// A partial representation must never replace a complete subscription.
+	return s >= 100 && s < 200 || s == http.StatusPartialContent || s >= 300 && s <= 599
+}
+
+func (s sourceStatus) Error() string {
+	if s >= 300 && s < 400 {
+		return "source_redirect"
+	}
+	return "source_status"
+}
+
 // FetchSubscription is installed by the desktop, never bound to WebView.
 // The caller owns the overall preview deadline and the uncommitted bytes.
 func FetchSubscription(ctx context.Context, src catalog.Source) ([]byte, error) {
@@ -33,6 +48,8 @@ func (n probeNetwork) fetchSubscription(ctx context.Context, src catalog.Source)
 	if err != nil {
 		return nil, sourceFailure("source_address")
 	}
+	req.Header.Set("Accept", "text/plain, */*;q=0.8")
+	req.Header.Set("User-Agent", "juejuncn_vpn")
 	// Use system roots and the original hostname for TLS. Resolve once,
 	// reject the whole answer set if any address is unsafe, dial a literal.
 	tr := &http.Transport{
@@ -83,14 +100,14 @@ func (n probeNetwork) fetchSubscription(ctx context.Context, src catalog.Source)
 		}
 		return nil, sourceFailure("source_unavailable")
 	}
-	if resp == nil || resp.Body == nil {
+	if resp == nil || resp.StatusCode < 100 || resp.StatusCode > 599 {
 		return nil, sourceFailure("source_unavailable")
 	}
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, sourceFailure("source_redirect")
+	if status := sourceStatus(resp.StatusCode); status.failed() {
+		return nil, status
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, sourceFailure("source_status")
+	if resp.Body == nil || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusResetContent {
+		return nil, sourceFailure("source_unavailable")
 	}
 	if resp.ContentLength > catalog.MaxBytes {
 		return nil, sourceFailure("input_limit")

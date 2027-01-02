@@ -4,19 +4,22 @@ import { localName, privateInput, protocol, timestamp, type ProfileView, type So
 import { useQuery, type Model } from './useManaged'
 import { Confirm, Notice } from './common'
 import type { GroupProps } from './Nodes'
-import { formatName, ImportPanel } from './ImportPanel'
+import { formatName, ImportPanel, LinkText } from './ImportPanel'
 
 export function Subscriptions({ m, profile }: { m: Model; profile?: ProfileView }) {
   const sources = useQuery(m, (a, r) => a.Sources(r))
+  const links = useQuery(m, (a, r) => a.CatalogLinks(r, '', ''), { enabled: !!sources.data?.length })
   const [removing, remove] = useState<SourceView>()
   return <>
     <section className="panel block"><h2><Rss aria-hidden />订阅来源</h2>
-      <p>在配置页选择「保存订阅」添加来源。仅显示来源编号、格式、更新时间和引用状态，暂不提供自动更新或历史错误。</p>
+      <p>在配置页选择「保存订阅」添加来源。地址以明文显示，请勿公开截图。订阅不会自动更新。</p>
       <Notice code={sources.error} />
+      <Notice code={links.error} />
       {sources.loading ? <p>正在读取来源…</p> : !sources.error && (!sources.data?.length ? <p>暂无已保存的订阅来源。</p>
         : <ol>{sources.data.map(s => <li className="stack" key={s.id}>
           <div className="heading"><strong>{localName(s.label, '来源')} · {formatName(s.kind)}</strong>
             <button className="danger" disabled={m.disabled || !!s.profileIds?.length} onClick={() => remove(s)}>删除来源</button></div>
+          <LinkText value={links.data?.[s.id]} />
           <p>更新于 {timestamp(s.updated)} · {s.profileIds?.length ? s.profileIds.length + ' 个配置引用中，解除引用后可删除' : '未引用'}
             {profile?.sourceIds?.includes(s.id) && ' · 属于上方配置'}</p>
         </li>)}</ol>)}

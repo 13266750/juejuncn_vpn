@@ -99,8 +99,10 @@ const hints: Record<string, string> = {
   state_invalid: '清单状态异常。', not_installed: '尚未安装核心。', install_invalid: '安装未通过核验。',
   active_invalid: '已选版本不可用。', conflict: '当前状态冲突，请刷新核对。', timeout: '操作超时，请核对结果。',
 }
-export function explain(code: string) {
-  return Object.hasOwn(hints, code) ? hints[code] + ' · ' + code : '操作未完成，请刷新核对。'
+export function explain(code: string, status = 0) {
+  if (!Object.hasOwn(hints, code)) return '操作未完成，请刷新核对。'
+  const http = (code === 'source_status' || code === 'source_redirect') && Number.isInteger(status) && status >= 100 && status <= 599
+  return hints[code] + ' · ' + code + (http ? ' · HTTP ' + status : '')
 }
 export const requiresReadback = (code: string) =>
   ['busy', 'stale_generation', 'revision_conflict', 'preview_expired', 'proxy_recovery_required', 'tun_cleanup_pending'].includes(code)

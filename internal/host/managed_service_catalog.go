@@ -171,6 +171,51 @@ func (s *ManagedService) Sources(r ManagedRequest) ManagedResult[[]SourceView] {
 		return out, Issue{}
 	})
 }
+
+// CatalogLinks is an explicit local display read. Keep these values out of
+// shared node lists, general snapshots, errors and diagnostic exports.
+func (s *ManagedService) CatalogLinks(r ManagedRequest, profileID, previewID string) ManagedResult[map[string]string] {
+	project := func(a catalog.Snapshot) (map[string]string, Issue) {
+		links := make(map[string]string)
+		if profileID == "" {
+			for _, src := range a.Sources {
+				links[src.ID] = src.Locator
+			}
+			return links, Issue{}
+		}
+		i := profileIndex(a, profileID)
+		if i < 0 {
+			return nil, managedIssue("invalid_reference")
+		}
+		profile := a.Profiles[i]
+		for _, src := range a.Sources {
+			if slices.Contains(profile.SourceIDs, src.ID) {
+				links[src.ID] = src.Locator
+			}
+		}
+		for _, node := range profile.Nodes {
+			if node.ShareLink != "" {
+				links[node.ID] = node.ShareLink
+			}
+		}
+		return links, Issue{}
+	}
+	if previewID == "" {
+		return readManaged(s, r, project)
+	}
+	return managedRead(s, r, func(m *ManagedCoordinator) (map[string]string, Issue) {
+		now := m.opts.Now()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		p := m.preview
+		if p == nil || p.id != previewID || p.cursor != r.cursor() || !p.accepts("save") ||
+			profileID == "" || p.importProfile != profileID || !now.Before(p.expires) || now.Before(p.expires.Add(-time.Minute)) {
+			return nil, managedIssue("preview_expired")
+		}
+		return project(*p.candidate)
+	})
+}
+
 func profileList(a catalog.Snapshot) []ProfileView {
 	out := make([]ProfileView, len(a.Profiles))
 	for i, p := range a.View().Profiles {

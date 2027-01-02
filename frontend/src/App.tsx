@@ -81,7 +81,7 @@ export function App({ api }: { api: ManagedAPI }) {
           <p>请先核对恢复记录和系统接入。恢复失败时保留窗口与记录，不能跳过恢复退出。</p>
           {page !== 'settings' && <div><button onClick={() => go('settings')}>检查系统接入</button></div>}
         </section>}
-        {problems.map(code => <Notice key={code} code={code} />)}
+        {problems.map(code => <Notice key={code} code={code} status={code === message.error ? message.status : undefined} />)}
         {v.rolledBack && <div role="status" className="alert">切换失败，已回退到上次成功计划。请核对入口和接入状态。</div>}
         {(m.busy || v.operationId) && <div className="row inset" role="status">
           <LoaderCircle className="spin" aria-hidden />{m.busy ? m.busy + '处理中…' : '托管操作进行中…'}

@@ -4,7 +4,7 @@ import { compatible, core, kinds, localName, privateInput, protocol, ready, supp
   type Go, type GroupView, type NodeView, type ProfileView } from './managed'
 import { Confirm, Facts, Notice } from './common'
 import { useQuery, type Model } from './useManaged'
-import { candidateNote, formatLock, ImportPanel } from './ImportPanel'
+import { candidateNote, formatLock, ImportPanel, ProfileLinks } from './ImportPanel'
 import { Groups, Subscriptions } from './Groups'
 
 export function useProfile(m: Model) {
@@ -31,7 +31,7 @@ export function Catalog({ m, groups, go }: { m: Model; groups: boolean; go: Go }
       <div className="heading"><h2><Files aria-hidden />本地配置集</h2>
         <button className="link" onClick={() => go(groups ? 'profiles' : 'groups')}>{groups ? '前往配置导入' : '管理订阅与分组'}</button></div>
       {picker}
-      <p>配置、节点和分组仅显示本地编号。保存候选不会改变当前连接，需在首页预览并确认。</p>
+      <p>配置、节点和分组按本地编号标识。保存候选不会改变当前连接，需在首页预览并确认。</p>
       {m.view.pending && <div><button className="link" onClick={() => go('home')}>前往首页核对候选</button></div>}
     </section>
     {groups ? <Subscriptions m={m} profile={profile} /> : !list.error && !list.loading && <ImportPanel m={m} profiles={profiles} />}
@@ -49,6 +49,7 @@ function Detail({ m, profile, editing, go }: { m: Model; profile: ProfileView; e
   if (!detail.data || detail.data.id !== profile.id) return <Notice code="invalid_response" />
   return <>
     {!editing && <ProfileEditor m={m} p={detail.data} />}
+    <ProfileLinks m={m} profile={detail.data} nodes={nodes.data ?? []} showSources={!editing} />
     <GroupChoices m={m} profile={detail.data} nodes={nodes.data ?? []} groups={groups.data ?? []} />
     {editing ? <Groups m={m} profile={detail.data} nodes={nodes.data ?? []} groups={groups.data ?? []} />
       : <NodeList m={m} profile={detail.data} nodes={nodes.data ?? []} groups={groups.data ?? []} go={go} />}

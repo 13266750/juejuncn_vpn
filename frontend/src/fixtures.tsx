@@ -92,6 +92,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
     CoreSetActive: async (r, kind, version) => reply(r, { kind, version, revision: 13, warning: ok }),
     Profiles: async r => reply(r, [profile]), Profile: async r => reply(r, profile),
     Nodes: async r => reply(r, nodes), Groups: async r => reply(r, [group]), Sources: async r => reply(r, sources),
+    CatalogLinks: async r => reply(r, {}),
     PreviewImport: async r => reply(r, imported), PreviewUpdate: async r => reply(r, { ...imported, id: 'update' }),
     CommitImport: done, CommitUpdate: done, SaveGroup: done, SelectNode: done, SaveProfile: done, DeleteProfile: done, RemoveSource: done,
     Settings: async r => reply(r, settings), SaveSettings: async (r, s) => { Object.assign(settings, s); return done(r) },

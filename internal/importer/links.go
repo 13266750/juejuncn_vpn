@@ -57,6 +57,7 @@ func (p *parser) links(data []byte) *catalog.Issue {
 			return limit("nodes")
 		}
 		n, e := parseLink(line)
+		n.ShareLink = line
 		p.add(n, p.entries, e)
 	}
 	if len(p.profile.Nodes) > 0 {

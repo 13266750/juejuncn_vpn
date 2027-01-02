@@ -65,6 +65,47 @@ it('只填订阅地址可预览，提交后清空，确认只传预览编号', a
   expect(f.api.Start).not.toHaveBeenCalled()
 })
 
+it('链接在输入、预览、保存结果及订阅页完整可见，离页清除', async () => {
+  const f = fixture()
+  const address = 'https://fixture.invalid/offline?a=1&b=2'
+  const link = 'trojan://fixture@offline.invalid:443?security=tls#demo'
+  let saved = false
+  f.api.CatalogLinks.mockImplementation(async (r, profile, preview) =>
+    reply(r, preview || saved ? { s: address, n1: profile ? link : '' } : {}))
+  await mount(f, '配置')
+  fill('导入方式', 'subscription')
+  fill('HTTPS 订阅地址', address)
+  fill('配置正文', link)
+  for (const value of [address, link]) {
+    expect(screen.getByDisplayValue(value).tagName).toBe('TEXTAREA')
+    expect(screen.getByDisplayValue(value).classList.contains('private-body')).toBe(false)
+  }
+  await click('预览导入')
+  expect(f.api.CatalogLinks).toHaveBeenCalledWith(expect.anything(), 'p', 'import')
+  for (const value of [address, link]) expect(screen.getByRole('dialog').textContent).toContain(value)
+  saved = true
+  await click('确认导入')
+  for (const value of [address, link]) expect(screen.getByText(value).tagName).toBe('CODE')
+  await click('订阅与分组')
+  for (const value of [address, link]) expect(screen.getByText(value).tagName).toBe('CODE')
+  await click('首页')
+  for (const value of [address, link]) expect(document.body.textContent).not.toContain(value)
+})
+
+it.each([403, 404, 500])('订阅失败短原因显示数字 HTTP %i，忽略远端文本', async status => {
+  const f = fixture()
+  f.api.PreviewImport.mockImplementation(async r => ({
+    ...reply(r, null), issue: { ...issue('source_status'), status, hint: 'unsafe-hint', detail: 'unsafe-detail' },
+  }))
+  await mount(f, '配置')
+  fill('导入方式', 'subscription')
+  fill('HTTPS 订阅地址', 'https://fixture.invalid/offline')
+  await click('预览导入')
+  expect(screen.getByRole('alert').textContent).toContain('source_status · HTTP ' + status)
+  expect(document.body.textContent).not.toMatch(/unsafe-|fixture\.invalid/)
+  expect(f.api.CommitImport).not.toHaveBeenCalled()
+})
+
 it('获取订阅失败只显示固定原因，不回显输入', async () => {
   const f = fixture()
   f.api.PreviewImport.mockImplementation(async r => reply(r, null, 'source_tls'))

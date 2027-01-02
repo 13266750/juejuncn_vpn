@@ -171,6 +171,11 @@ fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 10px; }
 .managed-grid .facts-grid, .columns .facts-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .private-body { -webkit-text-security: disc; }
 .private-body::placeholder { -webkit-text-security: none; }
+.link-input { field-sizing: content; overflow-wrap: anywhere; }
+.display-link {
+  display: block; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  padding: 6px 0; font: 13px/1.55 ui-monospace, Consolas, monospace;
+}
 .rule-list { margin-top: 0; }
 .rule-list .fields { align-items: end; }
 dialog { overflow-y: auto; }

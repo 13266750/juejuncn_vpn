@@ -39,6 +39,14 @@ export function CancelWait(r: $models.ManagedRequest, operationID: string): $Can
     return $Call.ByID(765451610, r, operationID);
 }
 
+/**
+ * CatalogLinks is an explicit local display read. Keep these values out of
+ * shared node lists, general snapshots, errors and diagnostic exports.
+ */
+export function CatalogLinks(r: $models.ManagedRequest, profileID: string, previewID: string): $CancellablePromise<$models.ManagedResult<{ [_ in string]?: string } | null>> {
+    return $Call.ByID(1398557385, r, profileID, previewID);
+}
+
 export function CleanupTun(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<boolean>> {
     return $Call.ByID(1660200114, r);
 }

@@ -4,6 +4,7 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/engine"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 var idPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
@@ -98,6 +99,9 @@ func (s Snapshot) Validate() *Issue {
 			}
 			if n.SourceID != "" && missing[n.SourceID] != n.Missing {
 				return invalid("node", j+1, "source")
+			}
+			if n.ShareLink != "" && (n.Missing || !Text(n.ShareLink, 16<<10) || !strings.Contains(n.ShareLink, "://")) {
+				return invalid("node", j+1, "link")
 			}
 			if n.Missing {
 				if n.Connection != (Connection{Protocol: n.Protocol}) || !slices.Contains([]string{"vmess", "vless", "trojan", "shadowsocks", "hysteria2"}, n.Protocol) {
