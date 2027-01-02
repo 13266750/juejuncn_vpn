@@ -49,7 +49,7 @@ func TestProductionApprovals(t *testing.T) {
 				return
 			}
 			expect(t, o.Blocked, "")
-			if o.Capabilities != (Capabilities{Verified: true}) {
+			if o.Capabilities != (Capabilities{Verified: true, TUN: a.kind == SingBox}) {
 				t.Fatal("unexpected runtime capabilities")
 			}
 			_, i = r.validateOffer(o)

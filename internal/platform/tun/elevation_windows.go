@@ -16,12 +16,13 @@ func (n Native) inspect(ctx context.Context, target Target) Snapshot {
 	}
 	s := Snapshot{Elevated: true, Driver: inspectDriver()}
 	exe, err := os.Executable()
-	s.Protected = err == nil && n.protected(ctx, exe, protectedPath)
+	s.Protected = err == nil && n.protected(ctx, exe, protectedPath) && protectedPath(n.StateRoot, true)
 	// Collect the network independently, even when an earlier check failed.
 	// Discard an incoherent read instead of accepting a partial baseline.
 	if a, ok := readNetwork(target); ok && ctx.Err() == nil {
 		if b, ok := readNetwork(target); ok && a == b {
-			s.Baseline, s.OtherTun, s.Observed = a.Baseline, a.OtherTun, a.Observed
+			a.Elevated, a.Protected, a.Driver = s.Elevated, s.Protected, s.Driver
+			return a
 		}
 	}
 	return s

@@ -12,8 +12,11 @@ import (
 // Hooks run without the supervisor mutex. The host restores only its own
 // proxy before shutdown and confirms platform cleanup after verified exit.
 type Hooks struct {
-	BeforeStop func(context.Context, string) error
-	AfterStop  func(context.Context, string) error
+	// BeforeTunResume runs only for the identified, still-suspended foreground
+	// child. Version and configuration checks cannot open a creation window.
+	BeforeTunResume func(context.Context, string) bool
+	BeforeStop      func(context.Context, string) error
+	AfterStop       func(context.Context, string) error
 	// Called outside the mutex on the first failed monitor probe, even
 	// when the process is allowed to recover before the next probe.
 	EntryLost func(generation string)

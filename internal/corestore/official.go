@@ -82,7 +82,8 @@ type approval struct {
 	tun         bool
 }
 
-// Only manual-mode releases exercised in docs/71 and docs/72.
+// Manual-mode releases from docs/71 and docs/72. Only the exact sing-box
+// asset can attempt the additional protected Windows TUN gates (docs/76).
 // A republished asset needs its own acceptance, even at the same tag.
 func approvedVersions() []approval {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
@@ -91,7 +92,7 @@ func approvedVersions() []approval {
 	return []approval{
 		{kind: Mihomo, version: "1.19.36", id: 934760264, size: 24829029,
 			digest: "sha256:be7d4d65be38412824e1e2b0a416ca05ddacaaf74153756b4f0b7285c678cde7"},
-		{kind: SingBox, version: "1.14.13", id: 977324468, size: 31412280,
+		{kind: SingBox, version: "1.14.13", id: 977324468, size: 31412280, tun: true,
 			digest: "sha256:1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11"},
 		{kind: Xray, version: "26.12.31", id: 976034009, size: 17187063,
 			digest: "sha256:541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3"},

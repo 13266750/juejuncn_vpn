@@ -212,7 +212,7 @@ func (native) launch(ctx context.Context, cmd command) (process, Code) {
 	defer windows.CloseHandle(pi.Thread)
 	p := &winProcess{handle: pi.Process, job: job, id: identity{image: cmd.path}}
 	id, ok := p.inspect()
-	if !ok || id.pid != pi.ProcessId || id.created == 0 {
+	if !ok || id.pid != pi.ProcessId || id.created == 0 || cmd.beforeResume != nil && !cmd.beforeResume() {
 		// No application code has run. Closing the private job reclaims
 		// the suspended process. Confirm exit before admitting more work.
 		windows.CloseHandle(job)

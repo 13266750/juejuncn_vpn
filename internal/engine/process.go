@@ -32,6 +32,7 @@ type command struct {
 	path           string
 	args           []string
 	stdout, stderr io.Writer
+	beforeResume   func() bool
 }
 
 type backend interface {

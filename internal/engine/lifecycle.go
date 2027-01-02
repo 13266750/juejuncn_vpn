@@ -16,7 +16,14 @@ func (s *Supervisor) launch(ctx context.Context, r *run, args []string, version,
 		out.kind = r.plan.Kind
 		out.version = r.plan.Version
 	}
-	p, code := s.backend.launch(ctx, command{r.input.path, args, out, errOut})
+	cmd := command{path: r.input.path, args: args, stdout: out, stderr: errOut}
+	if foreground && r.plan.TUN {
+		if s.hooks.BeforeTunResume == nil {
+			return problem(OwnerUnknown)
+		}
+		cmd.beforeResume = func() bool { return s.hooks.BeforeTunResume(ctx, r.generation) }
+	}
+	p, code := s.backend.launch(ctx, cmd)
 	if p == nil {
 		if code == OK {
 			code = LaunchFailed

@@ -88,7 +88,7 @@ func TestProductionVM(t *testing.T) {
 	assertManaged(t, m.CommitImport(ctx, c, preview.ID), "")
 	type release struct{ kind, version, tun string }
 	cases := []release{
-		{catalog.SingBox, "1.14.13", "tun_unverified"},
+		{catalog.SingBox, "1.14.13", "tun_permission"},
 		{catalog.Xray, "26.12.31", "tun_unavailable"},
 	}
 	if mihomo {
@@ -99,7 +99,7 @@ func TestProductionVM(t *testing.T) {
 			r := requestFor(s)
 			installProductionVM(t, s, tc.kind, tc.version)
 			installed := bindingData(t, s.CoreList(ctx, r, tc.kind))
-			if installed.Selected != "" || len(installed.Installed) != 1 || installed.Installed[0].Version != tc.version || installed.Installed[0].Capabilities != (CoreCapabilities{Verified: true}) {
+			if installed.Selected != "" || len(installed.Installed) != 1 || installed.Installed[0].Version != tc.version || installed.Installed[0].Capabilities != (CoreCapabilities{Verified: true, TUN: tc.kind == catalog.SingBox}) {
 				t.Fatal("installed identity")
 			}
 			bindingData(t, s.CoreSetActive(ctx, r, tc.kind, tc.version, installed.Revision))
@@ -113,7 +113,7 @@ func TestProductionVM(t *testing.T) {
 			bindingData(t, s.Start(ctx, r, plan.ID))
 			r = requestFor(s)
 			v := bindingData(t, s.Refresh(ctx, r))
-			if v.Kind != tc.kind || v.Version != tc.version || v.Phase != string(engine.Ready) || v.Mode != render.Manual || v.Stale || v.Host != "127.0.0.1" || v.HTTP == 0 || v.SOCKS == 0 || !v.Verified || v.TUN || v.ProxyActive || guestCores(t, tc.kind) != 1 {
+			if v.Kind != tc.kind || v.Version != tc.version || v.Phase != string(engine.Ready) || v.Mode != render.Manual || v.Stale || v.Host != "127.0.0.1" || v.HTTP == 0 || v.SOCKS == 0 || !v.Verified || v.TUN != (tc.kind == catalog.SingBox) || v.ProxyActive || guestCores(t, tc.kind) != 1 {
 				t.Fatal("missing ready evidence")
 			}
 			bindingError(t, s.PreviewTun(ctx, r, true), tc.tun)
@@ -148,7 +148,7 @@ func installProductionVM(t *testing.T, s *ManagedService, kind, version string) 
 		offers := bindingData(t, s.CoreAvailable(ctx, r, kind))
 		found := false
 		for _, o := range offers.Items {
-			if o.Version == version && !found && o.Capabilities == (CoreCapabilities{Verified: true}) && o.Blocked.Code == "" {
+			if o.Version == version && !found && o.Capabilities == (CoreCapabilities{Verified: true, TUN: kind == catalog.SingBox}) && o.Blocked.Code == "" {
 				found = true
 			} else if o.Capabilities.Verified || o.Blocked.Code == "" {
 				t.Fatal("unexpected approval")

@@ -4,11 +4,19 @@ package tun
 
 import (
 	"context"
-	"errors"
+	"regexp"
 )
 
 type Target struct {
 	Operation, Name string
+	// Recorded is supplied only from an already verified durable transaction.
+	Recorded Objects
+}
+
+var operationID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
+func (t Target) valid() bool {
+	return operationID.MatchString(t.Operation) && t.Name == "JV-"+t.Operation[:12]
 }
 
 // Baseline holds nonzero, stable identity/change markers for the physical
@@ -79,13 +87,11 @@ type Snapshot struct {
 	Driver   DriverState
 	Observed Observation
 	Traffic  TrafficProof
-	// OwnershipReady requires an independent source linking changes to a
-	// supervised generation. Proven contains only identities it attests to.
-	// Enumerating the interface, routes and DNS cannot supply such a link.
+	// With no candidate, OwnershipReady means the baseline can be armed.
+	// For an existing device, require a supervised delta or exact readback.
 	OwnershipReady bool
 	Proven         Objects
-	// CreatorGeneration is transient. Only an independent witness of the
-	// creator of every proven object may set it during supervised readback.
+	// CreatorGeneration is transient and comes from the suspended child.
 	// Later cleanup uses the durable operation and exact recorded identities.
 	CreatorGeneration string
 	// Only set after independent ownership proof for ALL present objects.
@@ -93,6 +99,12 @@ type Snapshot struct {
 	Owner                                                string
 	Elevated, Protected                                  bool
 	OtherTun, RouteConflict, DNSConflict, UnsafeListener bool
+	device                                               deviceIdentity
+}
+
+type deviceIdentity struct {
+	luid           uint64
+	guid, instance string
 }
 
 func (s Snapshot) Conflict() bool {
@@ -114,9 +126,8 @@ func (s Snapshot) ProvesCreation(operation, generation string) bool {
 }
 
 type Adapter interface {
-	// Inspect is read only. When generation is supplied, also verify that
-	// the supervised process created the changes before returning CreatorGeneration,
-	// and separately attest to both traffic families in Traffic.
+	// Inspect never modifies network settings. Only a matching supervised
+	// generation may trigger the separate dual-stack traffic probe.
 	Inspect(ctx context.Context, target Target, generation string) (Snapshot, error)
 	// Recheck ownership, baseline and exact expected identities at the
 	// point of mutation, stopping on any change. No broad reset is allowed.
@@ -126,20 +137,77 @@ type Adapter interface {
 // Native accepts only host-resolved inputs. CheckCore visits the pinned
 // program and its dependencies. Missing inputs can never pass protection.
 type Native struct {
-	ManagedRoot string
-	CheckCore   func(context.Context, func(string) bool) bool
+	ManagedRoot, StateRoot string
+	CheckCore              func(context.Context, func(string) bool) bool
+	window                 creationWindow
 }
 
-func (n Native) Inspect(ctx context.Context, target Target, _ string) (Snapshot, error) {
+// The coordinator serializes the window and journal under platformMu.
+type creationWindow struct {
+	target     Target
+	baseline   Baseline
+	generation string
+}
+
+func (s Snapshot) ready() bool {
+	return s.Elevated && s.Protected && s.Driver == DriverRunning && s.Baseline.Valid() && !s.Conflict()
+}
+
+// Capture runs after CreateProcess with the job-bound primary thread still
+// suspended. Recheck the prelaunch intent before letting any child code run.
+func (n *Native) Capture(ctx context.Context, target Target, baseline Baseline, generation string) bool {
+	n.window = creationWindow{}
+	s, err := n.Inspect(ctx, target, "")
+	if err != nil || generation == "" || target.Recorded != (Objects{}) || !s.ready() ||
+		!s.OwnershipReady || s.Observed.Candidate || s.Present != (Objects{}) || s.Baseline != baseline {
+		return false
+	}
+	n.window = creationWindow{target, baseline, generation}
+	return true
+}
+
+func (w creationWindow) attribute(s Snapshot, target Target, generation string) Snapshot {
+	if !target.valid() || !s.Elevated || !s.Protected || !s.Baseline.Valid() || s.Conflict() {
+		return s
+	}
+	if !s.Observed.Candidate {
+		s.OwnershipReady = s.Present == (Objects{}) && generation == "" && (s.Driver == DriverRunning || s.Driver == DriverInactive)
+		return s
+	}
+	if !s.ready() || s.Present.Interface == 0 || (s.Observed.DNS && s.Present.DNS == 0) {
+		return s
+	}
+	if generation == "" {
+		if !target.Recorded.Complete() || !s.Present.SubsetOf(target.Recorded) || s.Observed.Up && !s.Present.Complete() {
+			return s
+		}
+	} else {
+		if !s.Present.Complete() || w.generation != generation || w.target != target || target.Recorded != (Objects{}) ||
+			w.baseline != s.Baseline || !s.Observed.Up || !s.Observed.Chosen4 || !s.Observed.Chosen6 {
+			return s
+		}
+		s.CreatorGeneration = w.generation
+	}
+	s.OwnershipReady, s.Owner, s.Proven = true, target.Operation, s.Present
+	return s
+}
+
+func (n Native) Inspect(ctx context.Context, target Target, generation string) (Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return Snapshot{}, err
 	}
-	s := n.inspect(ctx, target)
-	// There is no native generation-to-object witness. Neither the caller's
-	// generation nor a matching alias can confer ownership or authorize writes.
+	s := n.window.attribute(n.inspect(ctx, target), target, generation)
+	if s.ProvesCreation(target.Operation, generation) {
+		proof := probeTraffic(ctx, s)
+		if n.inspect(ctx, target) != s.raw() {
+			return Snapshot{}, ctx.Err()
+		}
+		s.Traffic = proof
+	}
 	return s, ctx.Err()
 }
 
-func (Native) RemoveOwned(context.Context, Target, Snapshot) error {
-	return errors.ErrUnsupported
+func (s Snapshot) raw() Snapshot {
+	s.CreatorGeneration, s.Owner, s.Proven, s.OwnershipReady = "", "", Objects{}, false
+	return s
 }

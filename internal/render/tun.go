@@ -50,7 +50,7 @@ type tunConfig struct {
 }
 
 func withTun(c singConfig, name string) tunConfig {
-	in := singTun{Type: "tun", Tag: "tunnel", Name: name, Stack: "system",
+	in := singTun{Type: "tun", Tag: "tunnel", Name: name, Stack: "gvisor",
 		Address:   []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
 		AutoRoute: true, StrictRoute: true, DNSMode: "hijack",
 		Exclude: []string{"127.0.0.0/8", "::1/128"}}

@@ -25,7 +25,7 @@ func marker(records []string) uint64 {
 
 func readNetwork(target Target) (Snapshot, bool) {
 	const flags = windows.GAA_FLAG_INCLUDE_ALL_INTERFACES | windows.GAA_FLAG_SKIP_ANYCAST |
-		windows.GAA_FLAG_SKIP_MULTICAST | windows.GAA_FLAG_SKIP_UNICAST
+		windows.GAA_FLAG_SKIP_MULTICAST
 	size := uint32(15 << 10)
 	var first *windows.IpAdapterAddresses
 	for tries := 0; tries < 3 && size <= 4<<20; tries++ {
@@ -46,7 +46,32 @@ func readNetwork(target Target) (Snapshot, bool) {
 		return Snapshot{}, false
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
-	return networkSnapshot(target, first, table.Rows(), windows.GetBestInterfaceEx)
+	s, ok := networkSnapshot(target, first, table.Rows(), windows.GetBestInterfaceEx)
+	if !ok || !target.valid() {
+		return s, ok
+	}
+	device, err := openWintun("")
+	if err == nil && device == nil && s.Observed.Candidate && !s.Observed.Up && target.Recorded.Complete() {
+		device, err = openWintun(s.device.guid)
+	}
+	if err != nil {
+		return Snapshot{}, false
+	}
+	if device != nil {
+		defer device.set.Close()
+	}
+	if device == nil && !s.Observed.Candidate {
+		return s, true
+	}
+	if device == nil || !strings.EqualFold(device.guid, s.device.guid) {
+		s.OtherTun = true
+		return s, true
+	}
+	s.device.instance = device.instance
+	if s.Present.Interface != 0 {
+		s.Present.Interface = marker([]string{device.instance, fmt.Sprint(s.Present.Interface)})
+	}
+	return s, true
 }
 
 func routeAddress(raw *windows.RawSockaddrInet) (netip.Addr, uint32) {
@@ -61,11 +86,23 @@ func routeAddress(raw *windows.RawSockaddrInet) (netip.Addr, uint32) {
 	}
 }
 
+func validTunAddresses(addrs []string) bool {
+	if !slices.Contains(addrs, "172.19.0.1/30") || !slices.Contains(addrs, "fdfe:dcba:9876::1/126") {
+		return false
+	}
+	for _, a := range addrs {
+		if a != "172.19.0.1/30" && a != "fdfe:dcba:9876::1/126" && !strings.HasPrefix(a, "fe80:") {
+			return false
+		}
+	}
+	return true
+}
+
 type bestInterface func(windows.Sockaddr, *uint32) error
 
 func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []windows.MibIpForwardRow2, best bestInterface) (Snapshot, bool) {
 	var s Snapshot
-	var routes, dns []string
+	var interfaces, routes, dns, owned4, owned6 []string
 	var candidate *windows.IpAdapterAddresses
 	adapters := make(map[uint64]*windows.IpAdapterAddresses)
 	for a := first; a != nil; a = a.Next {
@@ -75,19 +112,44 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 		adapters[a.Luid] = a
 		alias := windows.UTF16PtrToString(a.FriendlyName)
 		description := strings.ToLower(windows.UTF16PtrToString(a.Description))
-		if target.Name != "" && strings.EqualFold(target.Name, alias) {
+		match := target.Name != "" && strings.EqualFold(target.Name, alias)
+		managed := match && target.valid() && target.Name == alias
+		if match {
 			if candidate != nil {
 				return Snapshot{}, false
 			}
 			candidate = a
-			s.OtherTun = true
+			s.OtherTun = s.OtherTun || !managed
 			s.Observed.Candidate = true
 			s.Observed.Up = a.OperStatus == windows.IfOperStatusUp
 			s.Observed.DNS = a.FirstDnsServerAddress != nil
 		}
-		if strings.Contains(description, "wintun") || a.OperStatus == windows.IfOperStatusUp &&
-			(a.IfType == windows.IF_TYPE_TUNNEL || a.IfType == windows.IF_TYPE_PPP) {
+		if !managed && (strings.Contains(description, "wintun") || a.OperStatus == windows.IfOperStatusUp &&
+			(a.IfType == windows.IF_TYPE_TUNNEL || a.IfType == windows.IF_TYPE_PPP)) {
 			s.OtherTun = true
+		}
+		var addresses []string
+		for u := a.FirstUnicastAddress; u != nil; u = u.Next {
+			if u.Address.Sockaddr == nil || u.Address.SockaddrLength <= 0 {
+				return Snapshot{}, false
+			}
+			ip, ok := netip.AddrFromSlice(u.Address.IP())
+			if !ok || int(u.OnLinkPrefixLength) > ip.BitLen() {
+				return Snapshot{}, false
+			}
+			addresses = append(addresses, netip.PrefixFrom(ip, int(u.OnLinkPrefixLength)).String())
+		}
+		slices.Sort(addresses)
+		guid := windows.BytePtrToString(a.AdapterName)
+		id := fmt.Sprintf("%d %d %d %q %q %q %d %d %q", a.Luid, a.IfIndex, a.Ipv6IfIndex, guid, alias, description, a.IfType, a.Mtu, addresses)
+		if managed {
+			s.device = deviceIdentity{luid: a.Luid, guid: guid}
+			if validTunAddresses(addresses) || !s.Observed.Up && len(addresses) == 0 && target.Recorded.Complete() {
+				// A phantom device loses its operational indices, MTU and unicast addresses. Bind the same PnP arrival below.
+				s.Present.Interface = marker([]string{fmt.Sprintf("%d %q %q", a.Luid, guid, alias)})
+			}
+		} else {
+			interfaces = append(interfaces, fmt.Sprintf("%s %d", id, a.OperStatus))
 		}
 		// Preserve resolver order within each interface. Only the enumeration
 		// order of independent interfaces and route rows is insignificant.
@@ -106,8 +168,14 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 			}
 			servers = append(servers, fmt.Sprintf("%s%%%d", ip, scope))
 		}
-		dns = append(dns, fmt.Sprintf("%d %q %q %q", a.Luid, windows.BytePtrToString(a.AdapterName),
-			windows.UTF16PtrToString(a.DnsSuffix), servers))
+		resolvers := fmt.Sprintf("%d %q %q %q", a.Luid, guid, windows.UTF16PtrToString(a.DnsSuffix), servers)
+		if managed {
+			if len(servers) == 2 && slices.Contains(servers, "172.19.0.2%0") && slices.Contains(servers, "fdfe:dcba:9876::2%0") {
+				s.Present.DNS = marker([]string{resolvers})
+			}
+		} else {
+			dns = append(dns, resolvers)
+		}
 	}
 	var uplink *windows.IpAdapterAddresses
 	defaults := make(map[uint16]bool)
@@ -136,9 +204,18 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 			}
 		}
 		// Age and remaining lifetimes count down without a route change.
-		routes = append(routes, fmt.Sprintf("%d %d %d %s%%%d/%d %s%%%d %d %d %d %d %d %d %d %d",
+		row := fmt.Sprintf("%d %d %d %s%%%d/%d %s%%%d %d %d %d %d %d %d %d %d",
 			r.InterfaceLuid, index, metric, dest, zone, bits, hop, scope, r.Metric, r.Protocol,
-			r.Origin, r.SitePrefixLength, r.Loopback, r.AutoconfigureAddress, r.Publish, r.Immortal))
+			r.Origin, r.SitePrefixLength, r.Loopback, r.AutoconfigureAddress, r.Publish, r.Immortal)
+		if r.InterfaceLuid == s.device.luid {
+			if dest.Is4() {
+				owned4 = append(owned4, row)
+			} else {
+				owned6 = append(owned6, row)
+			}
+			continue
+		}
+		routes = append(routes, row)
 		if bits == 0 {
 			family := r.DestinationPrefix.Prefix.Family
 			if !dest.IsUnspecified() || defaults[family] || uplink != nil && uplink != a {
@@ -163,6 +240,12 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 	}
 	id := fmt.Sprintf("%d %d %d %q %v %d %d", uplink.Luid, uplink.IfIndex, uplink.Ipv6IfIndex,
 		windows.BytePtrToString(uplink.AdapterName), uplink.NetworkGuid, uplink.IfType, uplink.Mtu)
-	s.Baseline = Baseline{Uplink: marker([]string{id}), Routes: marker(routes), DNS: marker(dns)}
+	if len(owned4) > 0 {
+		s.Present.IPv4 = marker(owned4)
+	}
+	if len(owned6) > 0 {
+		s.Present.IPv6 = marker(owned6)
+	}
+	s.Baseline = Baseline{Uplink: marker(append(interfaces, id)), Routes: marker(routes), DNS: marker(dns)}
 	return s, s.Baseline.Valid()
 }

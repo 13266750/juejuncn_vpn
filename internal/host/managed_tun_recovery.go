@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"os"
+	"path/filepath"
 
 	"github.com/13266750/juejuncn_vpn/internal/platform/tun"
 	"github.com/13266750/juejuncn_vpn/internal/render"
@@ -17,15 +18,40 @@ type tunRecord struct {
 	Operation string
 	Baseline  tun.Baseline
 	Owned     tun.Objects
+	Runtime   string `json:",omitempty"`
+	Identity  string `json:",omitempty"`
 }
 
 func (r tunRecord) valid() bool {
 	return r.Schema == 1 && managedID.MatchString(r.Operation) && r.Baseline.Valid() &&
-		(r.Owned == (tun.Objects{}) || r.Owned.Complete())
+		(r.Owned == (tun.Objects{}) || r.Owned.Complete()) &&
+		(r.Runtime == "" && r.Identity == "" || managedID.MatchString(r.Runtime) && len(r.Identity) == 64)
+}
+
+// Never infer ownership of a predecessor's plaintext from its directory
+// name. Reuse the normal removal path with the exact pair verified on disk.
+func (m *ManagedCoordinator) recoverTunConfig(r tunRecord) bool {
+	dir := filepath.Join(m.runtime, r.Runtime)
+	if !managedID.MatchString(r.Runtime) || r.Identity == "" {
+		return false
+	}
+	owner, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	file, err := os.Lstat(filepath.Join(dir, "config.json"))
+	if err != nil {
+		return false
+	}
+	c := &managedConfig{dir: dir, owner: owner, file: file}
+	return tunConfigIdentity(c) == r.Identity && c.remove()
 }
 
 func (r tunRecord) target() tun.Target {
-	return tun.Target{Operation: r.Operation, Name: render.TunName(r.Operation)}
+	return tun.Target{Operation: r.Operation, Name: render.TunName(r.Operation), Recorded: r.Owned}
 }
 
 func (m *ManagedCoordinator) tunPending() Issue {
@@ -97,7 +123,8 @@ func (m *ManagedCoordinator) verifyTun(j *managedJob, plan *managedTunPlan) Issu
 		return p
 	}
 	net, err := m.platform.tun.Inspect(j.ctx, plan.target, v.Generation)
-	if err != nil || !net.ProvesCreation(r.Operation, v.Generation) {
+	if err != nil || !net.ProvesCreation(r.Operation, v.Generation) ||
+		!m.engine.VerifyListener(j.ctx, v.Generation, plan.entry.listener) {
 		return managedIssue("tun_owner_unknown")
 	}
 	if r.target() != plan.target || net.Baseline != r.Baseline {
@@ -184,6 +211,9 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 	}
 	if _, _, p = m.readTun(); p.Code != "" {
 		return p
+	}
+	if run == nil && r.Runtime != "" && (!v.Protected || !m.recoverTunConfig(r)) {
+		return m.tunPending()
 	}
 	root, err := os.OpenRoot(m.tunDir)
 	if err != nil {

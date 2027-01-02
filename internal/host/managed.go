@@ -194,6 +194,7 @@ func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOpti
 	m.engine = engine.New(registry, m.platformHooks(opts.Hooks))
 	m.restorePlatform(true)
 	m.tunDir = dirs.State
+	m.runtime = filepath.Join(app, "managed", "v1", "runtime")
 	m.cleanTun(nil, true)
 	switch {
 	case !filepath.IsAbs(dirs.Data) || filepath.Clean(dirs.Data) != dirs.Data || filepath.Dir(app) == app:

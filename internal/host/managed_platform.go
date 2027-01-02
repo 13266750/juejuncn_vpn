@@ -58,7 +58,7 @@ type managedPlatform struct {
 }
 
 func nativeManagedPlatform(dirs local.Dirs, registry *corestore.Registry) managedPlatform {
-	native := tun.Native{ManagedRoot: filepath.Join(filepath.Dir(dirs.Data), "managed", "v1")}
+	native := tun.Native{ManagedRoot: filepath.Join(filepath.Dir(dirs.Data), "managed", "v1"), StateRoot: dirs.State}
 	native.CheckCore = func(ctx context.Context, check func(string) bool) bool {
 		if registry == nil {
 			return false
@@ -78,7 +78,7 @@ func nativeManagedPlatform(dirs local.Dirs, registry *corestore.Registry) manage
 		defer lease.Close()
 		return lease.CheckFiles(check)
 	}
-	return managedPlatform{proxy: nativeProxy{sysproxy.New(dirs.State)}, login: autostart.New(), tun: native}
+	return managedPlatform{proxy: nativeProxy{sysproxy.New(dirs.State)}, login: autostart.New(), tun: &native}
 }
 
 func (m nativeProxy) previewChecked(t sysproxy.Target) (sysproxy.State, checkedTakeover, sysproxy.Issue) {
@@ -89,6 +89,25 @@ func (m nativeProxy) previewChecked(t sysproxy.Target) (sysproxy.State, checkedT
 }
 
 func (m *ManagedCoordinator) platformHooks(h engine.Hooks) engine.Hooks {
+	h.BeforeTunResume = func(ctx context.Context, generation string) bool {
+		m.platformMu.Lock()
+		defer m.platformMu.Unlock()
+		native, ok := m.platform.tun.(interface {
+			Capture(context.Context, tun.Target, tun.Baseline, string) bool
+		})
+		r, fi, p := m.readTun()
+		if !ok || p.Code != "" || fi == nil || r.Owned != (tun.Objects{}) || generation == "" {
+			return false
+		}
+		m.mu.Lock()
+		run := m.live
+		m.mu.Unlock()
+		if run == nil || !run.tun || run.config == nil {
+			return false
+		}
+		r.Runtime, r.Identity = filepath.Base(run.config.dir), tunConfigIdentity(run.config)
+		return r.Identity != "" && m.saveTun(r).Code == "" && native.Capture(ctx, r.target(), r.Baseline, generation)
+	}
 	before, lost := h.BeforeStop, h.EntryLost
 	h.BeforeStop = func(ctx context.Context, gen string) error {
 		if p := m.entryLost(gen); p.Code != "" {

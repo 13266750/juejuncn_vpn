@@ -46,7 +46,7 @@ func TestTunExplicitApprovedDialect(t *testing.T) {
 		json.Unmarshal(p.Config(), &c) != nil || len(c.Inbounds) != 2 ||
 		json.Unmarshal(c.Inbounds[0], &local) != nil || local.Listen != loopback || local.Type != "mixed" ||
 		json.Unmarshal(c.Inbounds[1], &tun) != nil || tun.Type != "tun" || tun.Name != TunName(o.TunOperation) ||
-		!tun.AutoRoute || !tun.StrictRoute || len(tun.Address) != 2 || tun.DNSMode != "hijack" ||
+		tun.Stack != "gvisor" || !tun.AutoRoute || !tun.StrictRoute || len(tun.Address) != 2 || tun.DNSMode != "hijack" ||
 		!slices.Equal(tun.Exclude, []string{"127.0.0.0/8", "::1/128"}) {
 		t.Fatal("invalid controlled inbounds")
 	}
