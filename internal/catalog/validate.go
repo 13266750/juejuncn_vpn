@@ -104,7 +104,7 @@ func (s Snapshot) Validate() *Issue {
 				return invalid("node", j+1, "link")
 			}
 			if n.Missing {
-				if n.Connection != (Connection{Protocol: n.Protocol}) || !slices.Contains([]string{"vmess", "vless", "trojan", "shadowsocks", "hysteria2"}, n.Protocol) {
+				if n.Connection != (Connection{Protocol: n.Protocol}) || !slices.Contains([]string{"vmess", "vless", "trojan", "shadowsocks", "hysteria2", "hysteria", "tuic", "anytls", "wireguard"}, n.Protocol) {
 					return invalid("node", j+1, "missing")
 				}
 				targets[n.ID] = true

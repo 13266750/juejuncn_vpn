@@ -19,9 +19,12 @@ func clashNode(v any) (catalog.Node, *catalog.Issue) {
 	f := inspect(v)
 	var n catalog.Node
 	n.Alias = f.need("name")
-	n.Protocol = f.need("type")
+	n.Protocol = strings.ToLower(f.need("type"))
+	f.certificates()
+	// UDP forwarding is a client-side option. Managed entry points stay TCP only.
+	f.boolean("udp", false)
 	n.Server = f.need("server")
-	n.Port = f.num("port", false)
+	n.Port = f.num("port", true)
 	switch n.Protocol {
 	case "vmess", "vless":
 		n.Auth = f.need("uuid")
@@ -33,7 +36,7 @@ func clashNode(v any) (catalog.Node, *catalog.Issue) {
 		} else {
 			f.expect("encryption", "none")
 			if f.has("reality-opts") {
-				n.Flow = f.need("flow")
+				n.Flow = f.str("flow", "")
 				n.Fingerprint = f.need("client-fingerprint")
 				r := f.child("reality-opts")
 				n.PublicKey = r.need("public-key")
@@ -41,35 +44,40 @@ func clashNode(v any) (catalog.Node, *catalog.Issue) {
 				r.finish()
 			}
 		}
-	case "trojan", "hysteria2":
+	case "trojan", "anytls", "hysteria2":
 		n.Auth = f.need("password")
-	case "ss":
+	case "tuic":
+		n.Auth = f.need("password")
+		n.TUIC.UUID = f.need("uuid")
+		tuicOptions(f, &n)
+	case "hysteria", "hysteria1":
+		n.Protocol = "hysteria"
+		n.Auth = f.option("auth-str", "auth_str", "password")
+		hysteriaOptions(f, &n)
+	case "wireguard", "wg":
+		n.Protocol = "wireguard"
+		n.Auth = f.need("private-key")
+		wireGuardOptions(f, &n)
+	case "ss", "shadowsocks":
 		n.Protocol = "shadowsocks"
 		n.Auth = f.need("password")
 		n.Method = f.need("cipher")
 	default:
 		f.fail(unsupported("type"))
 	}
-	if n.Protocol == "hysteria2" {
-		n.Transport = "udp"
-	} else {
-		n.Transport = f.str("network", "tcp")
-		if f.has("ws-opts") {
-			if n.Transport != "ws" {
-				f.fail(unsupported("ws-opts"))
-			}
-			ws(f.child("ws-opts"), &n)
-		}
+	switch n.Protocol {
+	case "hysteria2", "tuic", "hysteria", "wireguard":
+		n.Transport = f.str("network", "udp")
+	default:
+		clashTransport(f, &n)
 	}
-	if n.Protocol != "shadowsocks" {
-		n.TLS = f.boolean("tls", n.Protocol == "trojan" || n.Protocol == "hysteria2")
-		f.secure("skip-cert-verify")
-		if f.has("servername") {
-			n.SNI = f.need("servername")
-		} else {
-			n.SNI = f.str("sni", "")
+	if n.Protocol != "shadowsocks" && n.Protocol != "wireguard" {
+		n.TLS = f.boolean("tls", n.Protocol != "vmess" && n.Protocol != "vless")
+		n.SNI = f.option("servername", "sni")
+		if n.PublicKey == "" {
+			n.Fingerprint = f.str("client-fingerprint", "")
 		}
-		n.ALPN = strings.Join(f.strings("alpn", 2), ",")
+		n.ALPN = strings.Join(f.strings("alpn", 3), ",")
 	}
 	return n, f.finish()
 }
@@ -90,19 +98,17 @@ func (p *parser) clash(data []byte) *catalog.Issue {
 	}
 	labels := map[string]bool{}
 	for i, v := range nodes {
-		if field := dangerousOption(v); field != "" {
-			p.report(unsafeField(field), "node", i+1, false)
-			continue
-		}
-		if m, ok := v.(object); ok {
-			if name, ok := m["name"].(string); ok {
-				if labels[name] || name == "DIRECT" || name == "REJECT" {
-					return invalid("duplicate_tag")
-				}
-				labels[name] = true
-			}
-		}
+		field := dangerousOption(v)
 		n, err := clashNode(v)
+		if labels[n.Alias] || n.Alias == "DIRECT" || n.Alias == "REJECT" {
+			err = invalid("duplicate_tag")
+		}
+		if n.Alias != "" {
+			labels[n.Alias] = true
+		}
+		if field != "" {
+			err = unsafeField(field)
+		}
 		p.add(n, i+1, err)
 	}
 	for i, v := range groups {
@@ -194,13 +200,13 @@ func dangerousOption(v any) string {
 	case object:
 		for k, item := range x {
 			field := strings.ToLower(k)
+			if cert := certField(k); cert != "" && item != false {
+				return cert
+			}
 			switch field {
 			case "script", "exec", "command", "proxy-providers", "rule-providers", "plugin", "certificate", "certificate_path", "file", "url", "external-ui":
 				return field
-			case "skip-cert-verify", "allowinsecure", "insecure":
-				if item != false {
-					return field
-				}
+
 			}
 			if found := dangerousOption(item); found != "" {
 				return found

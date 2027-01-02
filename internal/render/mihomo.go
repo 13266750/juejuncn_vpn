@@ -29,7 +29,23 @@ type mixedListener struct {
 	UDP    bool   `json:"udp"`
 }
 
+type grpcOptions struct {
+	Service string `json:"grpc-service-name"`
+}
 type mihomoProxy struct {
+	GRPC              *grpcOptions    `json:"grpc-opts,omitempty"`
+	Up                int             `json:"up,omitempty"`
+	Down              int             `json:"down,omitempty"`
+	Auth              string          `json:"auth-str,omitempty"`
+	Congestion        string          `json:"congestion-controller,omitempty"`
+	Relay             string          `json:"udp-relay-mode,omitempty"`
+	IP                string          `json:"ip,omitempty"`
+	IPv6              string          `json:"ipv6,omitempty"`
+	PrivateKey        string          `json:"private-key,omitempty"`
+	PublicKey         string          `json:"public-key,omitempty"`
+	SharedKey         string          `json:"pre-shared-key,omitempty"`
+	Reserved          [3]uint8        `json:"reserved,omitzero"`
+	MTU               int             `json:"mtu,omitempty"`
 	Name              string          `json:"name"`
 	Type              string          `json:"type"`
 	Server            string          `json:"server"`
@@ -77,7 +93,7 @@ func (r resolved) mihomo() mihomoConfig {
 		if !ok {
 			continue
 		}
-		p := mihomoProxy{Name: tag(id), Type: n.Protocol, Server: n.Server, Port: n.Port, ALPN: alpn(n)}
+		p := mihomoProxy{Name: tag(id), Type: n.Protocol, Server: n.Server, Port: n.Port, ALPN: alpn(n), ClientFingerprint: n.Fingerprint}
 		switch n.Protocol {
 		case "vmess", "vless":
 			p.UUID, p.TLS, p.ServerName, p.Network = n.Auth, n.TLS, n.SNI, n.Transport
@@ -87,14 +103,26 @@ func (r resolved) mihomo() mihomoConfig {
 				p.Flow, p.ClientFingerprint = n.Flow, n.Fingerprint
 				p.Reality = &realityOptions{n.PublicKey, n.ShortID}
 			}
-		case "trojan", "hysteria2":
-			// Both transports require TLS intrinsically.
+		case "wireguard":
+			w := n.WireGuard
+			p.IP, p.IPv6, p.MTU, p.Reserved = w.IP, w.IPv6, w.MTU, w.Reserved
+			p.PrivateKey, p.PublicKey, p.SharedKey = n.Auth, w.PeerKey, w.PreSharedKey
+		case "hysteria":
+			p.Auth, p.SNI, p.Up, p.Down = n.Auth, n.SNI, n.Hysteria.Up, n.Hysteria.Down
+		case "tuic":
+			p.UUID, p.Password, p.SNI = n.TUIC.UUID, n.Auth, n.SNI
+			p.Congestion, p.Relay = n.TUIC.Congestion, n.TUIC.Relay
+		case "trojan", "hysteria2", "anytls":
+			// These protocols require TLS intrinsically.
 			p.Password, p.SNI = n.Auth, n.SNI
 			if n.Protocol == "trojan" {
 				p.Network = n.Transport
 			}
 		case "shadowsocks":
 			p.Type, p.Cipher, p.Password = "ss", n.Method, n.Auth
+		}
+		if n.Transport == "grpc" {
+			p.GRPC = &grpcOptions{n.Service}
 		}
 		if n.Transport == "ws" {
 			p.WebSocket = &wsOptions{Path: n.Path}

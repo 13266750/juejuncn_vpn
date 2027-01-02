@@ -51,19 +51,33 @@ type raySettings struct {
 	Method     string `json:"method,omitempty"`
 }
 type stream struct {
-	Network  string      `json:"network"`
-	Security string      `json:"security"`
-	WS       *wsSettings `json:"wsSettings,omitempty"`
-	TLS      *rayTLS     `json:"tlsSettings,omitempty"`
-	Reality  *reality    `json:"realitySettings,omitempty"`
+	Network     string         `json:"network"`
+	Security    string         `json:"security"`
+	WS          *wsSettings    `json:"wsSettings,omitempty"`
+	GRPC        *grpcSettings  `json:"grpcSettings,omitempty"`
+	XHTTP       *xhttpSettings `json:"xhttpSettings,omitempty"`
+	HTTPUpgrade *wsSettings    `json:"httpupgradeSettings,omitempty"`
+	TLS         *rayTLS        `json:"tlsSettings,omitempty"`
+	Reality     *reality       `json:"realitySettings,omitempty"`
+}
+type grpcSettings struct {
+	Service   string `json:"serviceName"`
+	Authority string `json:"authority,omitempty"`
+	Multi     bool   `json:"multiMode,omitempty"`
+}
+type xhttpSettings struct {
+	Path string `json:"path"`
+	Host string `json:"host,omitempty"`
+	Mode string `json:"mode,omitempty"`
 }
 type wsSettings struct {
 	Path string `json:"path"`
 	Host string `json:"host,omitempty"`
 }
 type rayTLS struct {
-	Name string   `json:"serverName,omitempty"`
-	ALPN []string `json:"alpn,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	Name        string   `json:"serverName,omitempty"`
+	ALPN        []string `json:"alpn,omitempty"`
 }
 type reality struct {
 	Name        string `json:"serverName"`
@@ -108,15 +122,22 @@ func rayNode(n catalog.Node) rayOutbound {
 	case "shadowsocks":
 		settings.Password, settings.Method = n.Auth, n.Method
 	}
-	if n.Transport == "ws" {
+	switch n.Transport {
+	case "ws":
 		s.WS = &wsSettings{n.Path, n.Host}
+	case "httpupgrade":
+		s.HTTPUpgrade = &wsSettings{n.Path, n.Host}
+	case "xhttp":
+		s.XHTTP = &xhttpSettings{n.Path, n.Host, n.Mode}
+	case "grpc":
+		s.GRPC = &grpcSettings{n.Service, n.Authority, n.Mode == "multi"}
 	}
-	if n.Flow != "" {
+	if n.PublicKey != "" {
 		s.Security = "reality"
 		s.Reality = &reality{n.SNI, n.PublicKey, n.ShortID, n.Fingerprint}
 	} else if n.TLS {
 		s.Security = "tls"
-		s.TLS = &rayTLS{n.SNI, alpn(n)}
+		s.TLS = &rayTLS{n.Fingerprint, n.SNI, alpn(n)}
 	}
 	return rayOutbound{Protocol: n.Protocol, Tag: tag(n.ID), Settings: settings, Stream: s}
 }

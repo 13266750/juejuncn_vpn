@@ -52,6 +52,7 @@ type record struct {
 	Data       graph
 	Secrets    map[string]string
 	ShareLinks map[string]string `json:",omitempty"`
+	SharedKeys map[string]string `json:",omitempty"`
 }
 
 func encode(r reference, s Snapshot) ([]byte, error) {
@@ -72,6 +73,12 @@ func encodeRecord(r reference, s Snapshot, links map[string]string) ([]byte, err
 	for _, p := range s.Profiles {
 		for _, n := range p.Nodes {
 			rec.Secrets[n.ID] = n.Auth
+			if n.WireGuard.PreSharedKey != "" {
+				if rec.SharedKeys == nil {
+					rec.SharedKeys = make(map[string]string)
+				}
+				rec.SharedKeys[n.ID] = n.WireGuard.PreSharedKey
+			}
 			if n.ShareLink != "" {
 				if links != nil {
 					links[n.ID] = n.ShareLink
@@ -109,6 +116,7 @@ func decodeRecord(r reference, b []byte, links map[string]string) (Snapshot, err
 		for i := range p.Nodes {
 			n := &p.Nodes[i]
 			n.Auth = rec.Secrets[n.ID]
+			n.WireGuard.PreSharedKey = rec.SharedKeys[n.ID]
 			n.ShareLink = rec.ShareLinks[n.ID]
 			if links != nil {
 				n.ShareLink = links[n.ID]

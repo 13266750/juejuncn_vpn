@@ -74,6 +74,10 @@ dialog { background: var(--surface); color: var(--ink); border: 1px solid var(--
 dialog::backdrop { background: #0b182b80; }
 .scope, .pick-list { max-height: 24vh; overflow-y: auto; }
 .scope span { display: block; }
+.import-errors { margin: 8px 0 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.import-errors li { padding: 6px 9px; line-height: 1.6; }
+.import-errors li:nth-child(odd) { background: var(--bg); }
+.import-errors code { color: var(--error); }
 .pick-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px,100%),1fr)); padding: 6px; gap: 10px; }
 .table-wrap { max-height: 53vh; overflow: auto; }
 .table-wrap input { scroll-margin-block: 4em 1em; }

@@ -92,6 +92,26 @@ type Connection struct {
 	TLS                                           bool
 	SNI, ALPN                                     string
 	Method, Flow, PublicKey, ShortID, Fingerprint string
+	// Omit additions from old canonical records, including protected backups.
+	Service   string           `json:",omitempty"`
+	Mode      string           `json:",omitempty"`
+	Authority string           `json:",omitempty"`
+	TUIC      TUICOptions      `json:",omitzero"`
+	Hysteria  HysteriaOptions  `json:",omitzero"`
+	WireGuard WireGuardOptions `json:",omitzero"`
+}
+
+type TUICOptions struct {
+	UUID, Congestion, Relay string
+}
+type HysteriaOptions struct {
+	Up, Down int
+}
+type WireGuardOptions struct {
+	IP, IPv6, PeerKey string
+	MTU               int
+	Reserved          [3]uint8
+	PreSharedKey      string `json:"-"`
 }
 type Group struct {
 	ID, Name string

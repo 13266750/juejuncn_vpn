@@ -24,6 +24,7 @@ func (Options) String() string   { return "[import options]" }
 type Changes struct{ Added, Kept, Removed, Duplicates, Unsupported, InvalidReferences int }
 type Result struct {
 	Changes          Changes
+	Rejected         []Rejection
 	View             catalog.ProfileView
 	Warnings, Errors []catalog.Issue
 	candidate        *catalog.Snapshot
@@ -94,7 +95,8 @@ func (p *parser) add(n catalog.Node, index int, e *catalog.Issue) {
 	}
 	if e != nil {
 		p.result.Changes.Unsupported++
-		partial := p.opts.ValidOnly && e.Code != "unsafe_input" && e.Code != "input_limit"
+		p.result.Rejected = append(p.result.Rejected, rejection(n, index, *e))
+		partial := p.opts.ValidOnly && e.Code != "unsafe_input" && e.Code != "input_limit" && e.Field != "duplicate_tag"
 		p.report(e, "node", index, partial)
 		return
 	}

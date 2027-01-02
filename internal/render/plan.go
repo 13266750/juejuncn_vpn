@@ -10,6 +10,7 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/corestore"
 	"github.com/13266750/juejuncn_vpn/internal/engine"
 	"slices"
+	"strings"
 )
 
 const (
@@ -34,6 +35,16 @@ const (
 	TLS
 	Routing
 	Reject
+	GRPC
+	XHTTP
+	HTTPUpgrade
+	Shadowsocks2022
+	TUIC
+	Hysteria
+	AnyTLS
+	WireGuard
+	TLSFingerprint
+	Reality
 )
 
 type Version struct {
@@ -131,6 +142,17 @@ func required(n catalog.Node) Features {
 		f = Trojan
 	case "shadowsocks":
 		f = Shadowsocks
+		if strings.HasPrefix(n.Method, "2022-") {
+			f |= Shadowsocks2022
+		}
+	case "tuic":
+		f = TUIC
+	case "hysteria":
+		f = Hysteria
+	case "anytls":
+		f = AnyTLS
+	case "wireguard":
+		f = WireGuard
 	case "hysteria2":
 		f = Hysteria2
 	}
@@ -140,8 +162,21 @@ func required(n catalog.Node) Features {
 	if n.Flow != "" {
 		f |= Vision
 	}
-	if n.Transport == "ws" {
+	if n.PublicKey != "" && n.Flow == "" {
+		f |= Reality
+	}
+	if n.PublicKey == "" && n.Fingerprint != "" {
+		f |= TLSFingerprint
+	}
+	switch n.Transport {
+	case "ws":
 		f |= WebSocket
+	case "grpc":
+		f |= GRPC
+	case "xhttp":
+		f |= XHTTP
+	case "httpupgrade":
+		f |= HTTPUpgrade
 	}
 	return f
 }
@@ -239,7 +274,7 @@ func resolve(s catalog.Snapshot, o Options) (resolved, *catalog.Issue) {
 	if o.Mode == TUN && (!SupportsTun(o.SingBox) || TunName(o.TunOperation) == "") {
 		return r, problem("tun_unavailable", "mode", "TUN 尚未通过平台和恢复验证，请改用手动接入。")
 	}
-	if r.summary.Required&Hysteria2 != 0 && !o.UDPAvailable {
+	if r.summary.Required&(Hysteria2|TUIC|Hysteria|WireGuard) != 0 && !o.UDPAvailable {
 		return r, problem("udp_unavailable", "transport", "所选节点需要可用的 UDP 网络。")
 	}
 	// Preserve an applicable last-good choice even if its release is missing.

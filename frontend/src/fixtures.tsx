@@ -46,7 +46,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
   ]
   const group: GroupView = { id: 'g', label: '分组 1', selected: 'n1', members: ['n1', 'n2'] }
   const sources: SourceView[] = [{ id: 's', label: '来源 1', kind: 'links', updated: '2026-06-09', profileIds: ['p'] }]
-  const delta = { added: 2, kept: 0, removed: 1, unsupported: 0, duplicates: 1, invalidReferences: 0 }
+  const delta = { added: 2, kept: 0, removed: 1, unsupported: 0, rejected: [], duplicates: 1, invalidReferences: 0 }
   const imported: ImportPreview = { id: 'import', expiresAt: expires(), changes: [delta], profile, nodes, groups: [group] }
   const settings: ManagedSettings = { http: 2080, socks: 2081, clashApi: 2090, stats: 2091, dns: 'system', logLevel: 'error', observe: false }
   const proxy: ManagedProxyView = { scope: 'wininet_default', services: [], selected: [], active: false,

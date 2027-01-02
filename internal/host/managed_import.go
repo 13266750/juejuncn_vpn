@@ -24,6 +24,7 @@ type ManagedImportPreview struct {
 	ID        string
 	ExpiresAt time.Time
 	Changes   []importer.Changes
+	Rejected  [][]importer.Rejection
 	Profile   catalog.ProfileView
 	SourceIDs []string
 	Selected  bool
@@ -208,7 +209,9 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 
 	parts := make([]catalog.Snapshot, len(inputs))
 	out.Changes = make([]importer.Changes, len(inputs))
+	out.Rejected = make([][]importer.Rejection, len(inputs))
 	total := 0
+	var failed Issue
 	for range inputs {
 		var f fetched
 		select {
@@ -236,24 +239,33 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 		}
 		r := importer.Preview(b, f.data, inputs[f.index].Options)
 		out.Changes[f.index] = r.Changes
+		total += len(r.Rejected) + len(r.View.Nodes)
+		if total > catalog.MaxNodes {
+			return out, managedIssue("catalog_limit")
+		}
+		out.Rejected[f.index] = r.Rejected
 		part, ok := r.Candidate()
 		if !ok {
-			if r.Changes.InvalidReferences > 0 {
-				return out, managedIssue("invalid_reference")
+			// Collect all source diagnostics without publishing any partial graph.
+			if failed.Code == "" {
+				switch {
+				case r.Changes.InvalidReferences > 0:
+					failed = managedIssue("invalid_reference")
+				case len(r.Errors) > 0:
+					failed = managedIssue(r.Errors[0].Code)
+				default:
+					failed = managedIssue("config_invalid")
+				}
 			}
-			if len(r.Errors) > 0 {
-				return out, managedIssue(r.Errors[0].Code)
-			}
-			return out, managedIssue("config_invalid")
+			continue
 		}
 		if len(inputs) > 1 && !mergeableSource(part.Profiles[0], r.Warnings) {
 			return out, managedIssue("source_conflict")
 		}
-		total += len(r.View.Nodes)
-		if total > catalog.MaxNodes {
-			return out, managedIssue("catalog_limit")
-		}
 		parts[f.index] = part
+	}
+	if failed.Code != "" {
+		return out, failed
 	}
 	next := parts[0]
 	at := len(next.Profiles) - 1

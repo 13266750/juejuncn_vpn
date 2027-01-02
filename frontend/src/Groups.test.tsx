@@ -32,6 +32,20 @@ it.each(['links', 'clash', 'sing-box', 'xray'])('%s 明确格式，正文与名�
   expect(JSON.stringify(localStorage)).not.toContain('offline-content')
 })
 
+it('仅保留有效节点时在确认框中列出逐项拒绝原因', async () => {
+  const f = fixture()
+  f.imported.changes![0]!.unsupported = 1
+  f.imported.changes![0]!.rejected = [
+    { index: 3, protocol: 'ssr', transport: 'tcp', field: 'protocol', reason: '内核不支持该协议或类型。' },
+  ]
+  await mount(f, '配置')
+  paste()
+  fireEvent.click(screen.getByLabelText('仅保留有效节点'))
+  await click('预览导入')
+  expect(screen.getByRole('dialog').textContent).toMatch(/不支持 1.*第 3 条.*ssr.*tcp.*protocol.*内核不支持/)
+  expect(f.api.CommitImport).not.toHaveBeenCalled()
+})
+
 it('原生格式锁限制偏好，覆盖一次性配置必须显式指定', async () => {
   const f = fixture()
   Object.assign(f.profile, { sourceIds: null, formatLock: 'sing-box' })
@@ -145,12 +159,22 @@ it('订阅也可手动粘贴正文，只提交给预览，取消或离页清空'
 it('失败预览仍显示差异和本地错误，不提供提交按钮或展示原始详情', async () => {
   const f = fixture()
   f.imported.changes![0]!.unsupported = 3
+  f.imported.changes![0]!.rejected = [
+    { index: 1, protocol: 'trojan', transport: 'grpc', field: 'insecure', reason: '禁止跳过证书校验。' },
+    { index: 2, protocol: 'shadowsocks-2022', transport: 'tcp', field: 'password', reason: '密钥长度无效。' },
+    { index: 4, protocol: 'tuic', transport: 'udp', field: 'uuid', reason: '缺少有效的 UUID。' },
+  ]
   f.api.PreviewImport.mockImplementation(async r => ({ ...reply(r, f.imported),
     issue: { ...issue('unsupported_field'), hint: 'offline-content', detail: 'offline-content' } }))
   await mount(f, '配置')
   paste()
   await click('预览导入')
   expect(screen.getByText('不支持 3')).toBeTruthy()
+  const errors = screen.getByRole('list', { name: '被拒节点' })
+  expect(errors.children).toHaveLength(3)
+  expect(errors.children[0]?.textContent).toMatch(/第 1 条.*trojan.*grpc.*insecure.*禁止跳过证书校验/)
+  expect(errors.children[1]?.textContent).toMatch(/第 2 条.*shadowsocks-2022.*tcp.*password.*密钥长度/)
+  expect(errors.children[2]?.textContent).toMatch(/第 4 条.*tuic.*udp.*uuid.*缺少有效/)
   expect(document.body.textContent).toContain('unsupported_field')
   expect(document.body.textContent).not.toContain('offline-content')
   expect(screen.queryByRole('dialog')).toBeNull()

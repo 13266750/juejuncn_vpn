@@ -30,11 +30,18 @@ export function ProfileLinks({ m, profile, nodes, preview = '', showSources = tr
 }
 
 function Changes({ items }: { items: ImportDelta[] }) {
-  return <div className="stack">{items.map((d, i) => <div key={i} className="counts">
-    {items.length > 1 && <strong>第 {i + 1} 份</strong>}
-    <span>新增 {d.added}</span><span>保留 {d.kept}</span><span>移除 {d.removed}</span><span>重复 {d.duplicates}</span>
-    <span className={d.unsupported ? 'field-error' : ''}>不支持 {d.unsupported}</span>
-    <span className={d.invalidReferences ? 'field-error' : ''}>失效引用 {d.invalidReferences}</span>
+  return <div className="stack">{items.map((d, i) => <div key={i}>
+    <div className="counts">
+      {items.length > 1 && <strong>第 {i + 1} 份</strong>}
+      <span>新增 {d.added}</span><span>保留 {d.kept}</span><span>移除 {d.removed}</span><span>重复 {d.duplicates}</span>
+      <span className={d.unsupported ? 'field-error' : ''}>不支持 {d.unsupported}</span>
+      <span className={d.invalidReferences ? 'field-error' : ''}>失效引用 {d.invalidReferences}</span>
+    </div>
+    {!!d.rejected?.length && <ul className="scope import-errors" aria-label="被拒节点" tabIndex={0}>
+      {d.rejected.map(row => <li key={row.index}>
+        <strong>第 {row.index} 条 · {row.protocol} / {row.transport}</strong> · <code>{row.field}</code>　{row.reason}
+      </li>)}
+    </ul>}
   </div>)}</div>
 }
 

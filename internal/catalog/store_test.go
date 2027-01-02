@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,6 +78,30 @@ func save(t *testing.T, s *Store, n Snapshot) {
 	c, e := s.Save(n)
 	if e != nil || c.Revision != n.Revision || c.CleanupWarning {
 		t.Fatalf("commit %d: %v", n.Revision, e)
+	}
+}
+
+func TestWireGuardProtectedRoundTrip(t *testing.T) {
+	s := sample()
+	raw, err := encode(backupRef, s)
+	if err != nil || bytes.Contains(raw, []byte("WireGuard")) || bytes.Contains(raw, []byte("SharedKeys")) {
+		t.Fatal("legacy canonical record changed")
+	}
+	key := func(value byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{value}, 32)) }
+	n := &s.Profiles[0].Nodes[0]
+	n.Connection = Connection{Protocol: "wireguard", Server: "peer.example", Port: 51820, Transport: "udp", Auth: key(1),
+		WireGuard: WireGuardOptions{IP: "10.0.0.2", PeerKey: key(2), PreSharedKey: key(3), Reserved: [3]byte{7, 8, 9}, MTU: 1420}}
+	store := newStore(t)
+	save(t, store, s)
+	read, e := store.Load()
+	if e != nil || read.Profiles[0].Nodes[0].Connection != n.Connection {
+		t.Fatal("lost WireGuard fields")
+	}
+	for _, v := range []any{read, read.View(), n.Connection} {
+		b, e := json.Marshal(v)
+		if e != nil || bytes.Contains(b, []byte(key(1))) || bytes.Contains(b, []byte(key(3))) {
+			t.Fatal("secret in public data")
+		}
 	}
 }
 

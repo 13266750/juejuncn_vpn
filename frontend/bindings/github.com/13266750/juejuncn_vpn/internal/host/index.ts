@@ -20,6 +20,7 @@ export type {
     ImportDelta,
     ImportInput,
     ImportPreview,
+    ImportRejection,
     InstalledView,
     ManagedCoreSnapshot,
     ManagedIssue,

@@ -21,16 +21,35 @@ type ManagedPlanPreview struct {
 	Observation Issue
 }
 
-// Manual-mode features exercised in docs/71, docs/72 and docs/81. Apply only after
-// checking the installed asset. New approvals need separate render evidence.
+// The approval and installed asset check precede this exact-version feature
+// matrix. Earlier releases retain their original scope (docs/71, 72, 81, 82).
 func productionFeatures(kind engine.Kind, version string) render.Features {
-	if kind == engine.Mihomo && (version == "1.19.36" || version == "1.19.35") {
-		return render.VMess | render.VLESS | render.Trojan | render.Shadowsocks | render.Hysteria2 |
-			render.Vision | render.WebSocket | render.TLS | render.Routing | render.Reject
-	}
-	if kind == engine.SingBox && (version == "1.14.13" || version == "1.14.12") ||
-		kind == engine.Xray && (version == "26.12.31" || version == "26.12.22") {
-		return render.Trojan | render.TLS | render.Routing | render.Reject
+	const basic = render.Trojan | render.TLS | render.Routing | render.Reject
+	const common = basic | render.VMess | render.VLESS | render.Shadowsocks | render.WebSocket
+	const extended = common | render.GRPC | render.TLSFingerprint
+	const quic = render.Hysteria2 | render.TUIC | render.Hysteria
+	switch kind {
+	case engine.SingBox:
+		switch version {
+		case "1.14.13":
+			return extended | render.HTTPUpgrade | render.Shadowsocks2022 | quic | render.AnyTLS
+		case "1.14.12":
+			return basic
+		}
+	case engine.Xray:
+		switch version {
+		case "26.12.31":
+			return extended | render.HTTPUpgrade | render.XHTTP | render.Vision | render.Reality
+		case "26.12.22":
+			return basic
+		}
+	case engine.Mihomo:
+		switch version {
+		case "1.19.36":
+			return extended | render.Vision | render.Shadowsocks2022 | quic | render.AnyTLS | render.WireGuard
+		case "1.19.35":
+			return common | render.Vision | render.Hysteria2
+		}
 	}
 	return 0
 }

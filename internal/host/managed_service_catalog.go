@@ -25,13 +25,21 @@ func (ImportInput) String() string { return "[import input]" }
 
 func (ImportInput) GoString() string { return "[import input]" }
 
+type ImportRejection struct {
+	Index     int    `json:"index"`
+	Protocol  string `json:"protocol"`
+	Transport string `json:"transport"`
+	Field     string `json:"field"`
+	Reason    string `json:"reason"`
+}
 type ImportDelta struct {
-	Added             int `json:"added"`
-	Kept              int `json:"kept"`
-	Removed           int `json:"removed"`
-	Duplicates        int `json:"duplicates"`
-	Unsupported       int `json:"unsupported"`
-	InvalidReferences int `json:"invalidReferences"`
+	Rejected          []ImportRejection `json:"rejected"`
+	Added             int               `json:"added"`
+	Kept              int               `json:"kept"`
+	Removed           int               `json:"removed"`
+	Duplicates        int               `json:"duplicates"`
+	Unsupported       int               `json:"unsupported"`
+	InvalidReferences int               `json:"invalidReferences"`
 }
 type ImportPreview struct {
 	ID        string        `json:"id"`
@@ -94,8 +102,14 @@ func groupsOf(p catalog.ProfileView) []GroupView {
 func importView(v ManagedImportPreview, p Issue) (ImportPreview, Issue) {
 	out := ImportPreview{ID: v.ID, ExpiresAt: v.ExpiresAt, Profile: profileViewOf(v.Profile), Nodes: nodesOf(v.Profile), Groups: groupsOf(v.Profile)}
 	out.Profile.SourceIDs, out.Profile.Selected = v.SourceIDs, v.Selected
-	for _, c := range v.Changes {
-		out.Changes = append(out.Changes, ImportDelta(c))
+	for i, c := range v.Changes {
+		d := ImportDelta{Added: c.Added, Kept: c.Kept, Removed: c.Removed, Duplicates: c.Duplicates, Unsupported: c.Unsupported, InvalidReferences: c.InvalidReferences}
+		if i < len(v.Rejected) {
+			for _, entry := range v.Rejected[i] {
+				d.Rejected = append(d.Rejected, ImportRejection(entry))
+			}
+		}
+		out.Changes = append(out.Changes, d)
 	}
 	if p.Code != "" {
 		out.ID = ""

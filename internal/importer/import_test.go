@@ -52,6 +52,43 @@ func preview(format, data string) Result {
 	return Preview(catalog.Empty(), []byte(data), Options{Format: format})
 }
 
+func TestSubscriptionSafetyAndDetails(t *testing.T) {
+	for _, tc := range []struct{ body, format, field string }{
+		{link + "?type=grpc&serviceName=echo&insecure=1", catalog.Links, "insecure"},
+		{link + "?type=httpupgrade&allowInsecure=true", catalog.Links, "allowInsecure"},
+		{vm(`{"id":"` + uuid + `","net":"grpc","add":"edge.example","port":443,"allowInsecure":true}`), catalog.Links, "allowInsecure"},
+		{yamlHead + "  - {name: denied, type: tuic, skip-cert-verify: true}", catalog.Clash, "skip-cert-verify"},
+		{yamlHead + "  - {name: denied, type: vless, network: grpc, grpc-opts: {insecure: true}}", catalog.Clash, "insecure"},
+	} {
+		body := tc.body
+		if tc.format == catalog.Links {
+			body = link + "\n" + body
+		}
+		r := Preview(catalog.Empty(), []byte(body), Options{Format: tc.format, ValidOnly: true})
+		denied(t, r)
+		if len(r.Rejected) != 1 || r.Rejected[0].Index != 2 || r.Rejected[0].Field != tc.field || !strings.Contains(r.Rejected[0].Reason, "证书") || r.Changes.Unsupported != 1 {
+			t.Fatal("unsafe option lost its diagnostic")
+		}
+	}
+	for _, item := range []string{
+		"ss://2022-blake3-aes-256-gcm:" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 16)) + "@edge.example:443",
+		"wireguard://synthetic@edge.example:443?address=10.0.0.2&publickey=invalid",
+		"tuic://" + uuid + ":synthetic@edge.example:443?congestion_control=invalid",
+		"hysteria://edge.example:443?auth=synthetic&upmbps=0&downmbps=2",
+		"anytls://synthetic@edge.example:443?security=none",
+		vless + "&type=grpc&serviceName=%0Aunsafe",
+		link + "?type=httpupgrade&path=%2F..%2Ffile",
+	} {
+		denied(t, preview(catalog.Links, item))
+	}
+	data := strings.Join([]string{link + "?type=grpc&serviceName=One", link + "?type=grpc&serviceName=Two", link + "?type=xhttp&path=%2Fone", link + "?type=splithttp&path=%2Fone"}, "\n")
+	r := preview(catalog.Links, base64.StdEncoding.EncodeToString([]byte(data)))
+	require(t, r)
+	if r.Changes.Added != 3 || r.Changes.Duplicates != 1 {
+		t.Fatal("service or alias identity")
+	}
+}
+
 func TestShareLinks(t *testing.T) {
 	payload := `{"v":"2","add":"edge.example","id":"` + uuid + `","port":"443","net":"ws","aid":"0","scy":"auto","host":"ws.example","path":"/ws","tls":"tls","sni":"site.example","alpn":"http/1.1"}`
 	legacy := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-128-gcm:"+synthetic+"@edge.example:443"))
@@ -66,7 +103,7 @@ func TestShareLinks(t *testing.T) {
 	}
 	for i, bad := range []string{
 		"tuic://synthetic", "ssr://invalid", "wireguard://invalid", "https://feed.example/unused",
-		link + "?plugin=x", link + "?type=grpc", link + "?type=xhttp", link + "?allowInsecure=1", link + "?insecure=1", link + "?security=none",
+		link + "?plugin=x", link + "?type=grpc&mode=invalid", link + "?type=xhttp&mode=invalid", link + "?allowInsecure=1", link + "?insecure=1", link + "?security=none",
 		link + "?sni=a.example&%73ni=b.example", link + "?type=ws&path=%0d%0a", link + "?host=ws.example", link + "#%ff",
 		"trojan://x@127.0.0.1:443", "trojan://x@localhost:443", "trojan://x@10.2.3.4:443", "trojan://x@0x7f.0.0.1:443",
 		"trojan://x@[::ffff:127.0.0.1]:443", "trojan://x@::1:443", "trojan://x@[edge.example]:443", "trojan://x@edge.example:0",

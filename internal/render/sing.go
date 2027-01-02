@@ -22,25 +22,37 @@ type singInbound struct {
 	Port   int    `json:"listen_port"`
 }
 type singOutbound struct {
-	Type      string     `json:"type"`
-	Tag       string     `json:"tag"`
-	Server    string     `json:"server,omitempty"`
-	Port      int        `json:"server_port,omitempty"`
-	UUID      string     `json:"uuid,omitempty"`
-	Security  string     `json:"security,omitempty"`
-	Password  string     `json:"password,omitempty"`
-	Method    string     `json:"method,omitempty"`
-	TLS       *singTLS   `json:"tls,omitempty"`
-	Transport *transport `json:"transport,omitempty"`
+	Congestion string     `json:"congestion_control,omitempty"`
+	Relay      string     `json:"udp_relay_mode,omitempty"`
+	Up         int        `json:"up_mbps,omitempty"`
+	Down       int        `json:"down_mbps,omitempty"`
+	Auth       string     `json:"auth_str,omitempty"`
+	Type       string     `json:"type"`
+	Tag        string     `json:"tag"`
+	Server     string     `json:"server,omitempty"`
+	Port       int        `json:"server_port,omitempty"`
+	UUID       string     `json:"uuid,omitempty"`
+	Security   string     `json:"security,omitempty"`
+	Password   string     `json:"password,omitempty"`
+	Method     string     `json:"method,omitempty"`
+	TLS        *singTLS   `json:"tls,omitempty"`
+	Transport  *transport `json:"transport,omitempty"`
+}
+type singUTLS struct {
+	Enabled     bool   `json:"enabled"`
+	Fingerprint string `json:"fingerprint"`
 }
 type singTLS struct {
-	Enabled    bool     `json:"enabled"`
-	ServerName string   `json:"server_name,omitempty"`
-	ALPN       []string `json:"alpn,omitempty"`
+	UTLS       *singUTLS `json:"utls,omitempty"`
+	Enabled    bool      `json:"enabled"`
+	ServerName string    `json:"server_name,omitempty"`
+	ALPN       []string  `json:"alpn,omitempty"`
 }
 type transport struct {
 	Type    string   `json:"type"`
-	Path    string   `json:"path"`
+	Path    string   `json:"path,omitempty"`
+	Host    string   `json:"host,omitempty"`
+	Service string   `json:"service_name,omitempty"`
 	Headers *headers `json:"headers,omitempty"`
 }
 type headers struct {
@@ -97,6 +109,11 @@ func (r resolved) sing(secret string) singConfig {
 			o.Server = n.Server
 			o.Port = n.Port
 			switch n.Protocol {
+			case "tuic":
+				o.UUID, o.Password = n.TUIC.UUID, n.Auth
+				o.Congestion, o.Relay = n.TUIC.Congestion, n.TUIC.Relay
+			case "hysteria":
+				o.Auth, o.Up, o.Down = n.Auth, n.Hysteria.Up, n.Hysteria.Down
 			case "vmess":
 				o.UUID = n.Auth
 				o.Security = "auto"
@@ -107,9 +124,17 @@ func (r resolved) sing(secret string) singConfig {
 				o.Method = n.Method
 			}
 			if n.TLS {
-				o.TLS = &singTLS{true, n.SNI, alpn(n)}
+				o.TLS = &singTLS{Enabled: true, ServerName: n.SNI, ALPN: alpn(n)}
+				if n.Fingerprint != "" {
+					o.TLS.UTLS = &singUTLS{true, n.Fingerprint}
+				}
 			}
-			if n.Transport == "ws" {
+			switch n.Transport {
+			case "grpc":
+				o.Transport = &transport{Type: "grpc", Service: n.Service}
+			case "httpupgrade":
+				o.Transport = &transport{Type: "httpupgrade", Host: n.Host, Path: n.Path}
+			case "ws":
 				o.Transport = &transport{Type: "ws", Path: n.Path}
 				if n.Host != "" {
 					o.Transport.Headers = &headers{n.Host}

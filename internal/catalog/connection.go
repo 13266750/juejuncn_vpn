@@ -104,19 +104,95 @@ func (c *Connection) Normalize() {
 	if c.Transport == "" {
 		c.Transport = "tcp"
 	}
-	if c.Transport == "ws" && c.Path == "" {
+	if c.Transport == "splithttp" {
+		c.Transport = "xhttp"
+	}
+	if c.Protocol == "tuic" {
+		c.TUIC.UUID = strings.ToLower(c.TUIC.UUID)
+	}
+	c.Authority = strings.ToLower(c.Authority)
+	if (c.Transport == "ws" || c.Transport == "xhttp" || c.Transport == "httpupgrade") && c.Path == "" {
 		c.Path = "/"
 	}
 }
 
 func (c Connection) Engines() Engines {
-	if c.Protocol == "hysteria2" {
+	switch c.Protocol {
+	case "wireguard":
+		return Meta
+	case "hysteria2", "tuic", "anytls", "hysteria":
 		return Sing | Meta
+	case "shadowsocks":
+		if strings.HasPrefix(c.Method, "2022-") {
+			return Sing | Meta
+		}
 	}
 	if c.Flow != "" {
 		return Ray | Meta
 	}
+	if c.PublicKey != "" || c.Transport == "xhttp" || c.Authority != "" || c.Mode == "multi" {
+		return Ray
+	}
+	if c.Transport == "httpupgrade" {
+		return Ray | Sing
+	}
 	return All
+}
+
+func validKey(key string, size int) bool {
+	b, err := base64.StdEncoding.Strict().DecodeString(key)
+	return err == nil && len(b) == size && base64.StdEncoding.EncodeToString(b) == key
+}
+
+func validLocalIP(value string, v6 bool) bool {
+	ip, err := netip.ParseAddr(value)
+	return err == nil && ip.Zone() == "" && !ip.Is4In6() && ip.Is6() == v6 && ip.IsGlobalUnicast()
+}
+
+func (c Connection) checkTransport() string {
+	if c.Transport != "grpc" && (c.Service != "" || c.Authority != "") {
+		return "serviceName"
+	}
+	if c.Transport != "xhttp" && c.Transport != "grpc" && c.Mode != "" {
+		return "mode"
+	}
+	if c.Transport != "ws" && c.Transport != "xhttp" && c.Transport != "httpupgrade" && (c.Path != "" || c.Host != "") {
+		return "transport"
+	}
+	switch c.Transport {
+	case "tcp", "udp":
+	case "grpc":
+		if c.Service != "" && (!Text(c.Service, 1024) || strings.ContainsAny(c.Service, " \\?#") || slices.Contains(strings.Split(c.Service, "/"), "..")) {
+			return "serviceName"
+		}
+		if c.Authority != "" && !Domain(c.Authority) {
+			return "authority"
+		}
+		if !slices.Contains([]string{"", "gun", "multi"}, c.Mode) {
+			return "mode"
+		}
+	case "ws", "xhttp", "httpupgrade":
+		if c.Transport == "xhttp" && !slices.Contains([]string{"", "auto", "packet-up", "stream-up", "stream-one"}, c.Mode) {
+			return "mode"
+		}
+		if !Text(c.Path, 2048) || !strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "//") || strings.ContainsAny(c.Path, "\\ #") {
+			return "path"
+		}
+		path, _, _ := strings.Cut(c.Path, "?")
+		decoded, err := url.PathUnescape(path)
+		if err != nil || !Text(decoded, 2048) || strings.ContainsAny(decoded, "\\#") || strings.HasPrefix(decoded, "//") || slices.Contains(strings.Split(decoded, "/"), "..") {
+			return "path"
+		}
+		if _, err := url.ParseRequestURI(c.Path); err != nil {
+			return "path"
+		}
+		if c.Host != "" && !Domain(c.Host) {
+			return "host"
+		}
+	default:
+		return "transport"
+	}
+	return ""
 }
 
 func (c Connection) Check() *Issue {
@@ -137,23 +213,15 @@ func (c Connection) Check() *Issue {
 			return bad("uuid")
 		}
 	}
-	if c.Transport == "ws" {
-		if !Text(c.Path, 2048) || !strings.HasPrefix(c.Path, "/") || strings.HasPrefix(c.Path, "//") || strings.ContainsAny(c.Path, "\\ #") {
-			return bad("path")
-		}
-		path, _, _ := strings.Cut(c.Path, "?")
-		decoded, err := url.PathUnescape(path)
-		if err != nil || !Text(decoded, 2048) || strings.ContainsAny(decoded, "\\#") || strings.HasPrefix(decoded, "//") || slices.Contains(strings.Split(decoded, "/"), "..") {
-			return bad("path")
-		}
-		if _, err := url.ParseRequestURI(c.Path); err != nil {
-			return bad("path")
-		}
-		if c.Host != "" && !Domain(c.Host) {
-			return bad("host")
-		}
-	} else if c.Transport != "tcp" && !(c.Transport == "udp" && c.Protocol == "hysteria2") || c.Path != "" || c.Host != "" {
+	if field := c.checkTransport(); field != "" {
+		return bad(field)
+	}
+	udp := slices.Contains([]string{"hysteria", "hysteria2", "tuic", "wireguard"}, c.Protocol)
+	if (c.Transport == "udp") != udp {
 		return bad("transport")
+	}
+	if c.Protocol != "tuic" && c.TUIC != (TUICOptions{}) || c.Protocol != "hysteria" && c.Hysteria != (HysteriaOptions{}) || c.Protocol != "wireguard" && c.WireGuard != (WireGuardOptions{}) {
+		return bad("protocol")
 	}
 	if !c.TLS && (c.SNI != "" || c.ALPN != "") {
 		return bad("tls")
@@ -164,18 +232,21 @@ func (c Connection) Check() *Issue {
 	if c.ALPN != "" {
 		seen := map[string]bool{}
 		for _, a := range strings.Split(c.ALPN, ",") {
-			if seen[a] || (a != "h2" && a != "http/1.1" && !(c.Protocol == "hysteria2" && a == "h3")) {
+			if seen[a] || (a != "h2" && a != "http/1.1" && !(udp && a == "h3") && !(c.Protocol == "hysteria" && a == "hysteria")) {
 				return bad("alpn")
 			}
 			seen[a] = true
 		}
-		if c.Transport == "ws" && c.ALPN != "http/1.1" || c.Protocol == "hysteria2" && c.ALPN != "h3" {
+		if (c.Transport == "ws" || c.Transport == "httpupgrade") && c.ALPN != "http/1.1" || c.Transport == "grpc" && !seen["h2"] || c.Protocol == "hysteria2" && c.ALPN != "h3" {
 			return bad("alpn")
 		}
 	}
-	if c.Flow != "" {
-		if c.Protocol != "vless" || c.Flow != "xtls-rprx-vision" || !c.TLS || c.Transport != "tcp" || c.SNI == "" || c.ALPN != "" {
-			return bad("flow")
+	if c.Flow != "" && (c.Flow != "xtls-rprx-vision" || c.Transport != "tcp") {
+		return bad("flow")
+	}
+	if c.Flow != "" || c.PublicKey != "" || c.ShortID != "" {
+		if c.Protocol != "vless" || !c.TLS || c.SNI == "" || c.ALPN != "" || c.Fingerprint == "" {
+			return bad("reality")
 		}
 		key, err := base64.RawURLEncoding.Strict().DecodeString(c.PublicKey)
 		if err != nil || len(key) != 32 || bytes.Equal(key, make([]byte, 32)) || base64.RawURLEncoding.EncodeToString(key) != c.PublicKey {
@@ -184,11 +255,11 @@ func (c Connection) Check() *Issue {
 		if _, err := hex.DecodeString(c.ShortID); err != nil || len(c.ShortID) == 0 || len(c.ShortID) > 16 {
 			return bad("sid")
 		}
-		if !slices.Contains([]string{"chrome", "firefox", "safari", "edge", "ios", "android"}, c.Fingerprint) {
+	}
+	if c.Fingerprint != "" {
+		if !c.TLS || !slices.Contains([]string{"vless", "vmess", "trojan"}, c.Protocol) || !slices.Contains([]string{"chrome", "firefox", "safari", "edge", "ios", "android"}, c.Fingerprint) {
 			return bad("fp")
 		}
-	} else if c.PublicKey != "" || c.ShortID != "" || c.Fingerprint != "" {
-		return bad("reality")
 	}
 	if c.Protocol != "shadowsocks" && c.Method != "" {
 		return bad("method")
@@ -200,12 +271,73 @@ func (c Connection) Check() *Issue {
 			return bad("tls")
 		}
 	case "shadowsocks":
-		if c.TLS || c.Transport != "tcp" || !slices.Contains([]string{"aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305"}, c.Method) {
+		if c.TLS || c.Transport != "tcp" {
+			return bad("transport")
+		}
+		switch c.Method {
+		case "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305":
+		case "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+			size := 32
+			if c.Method == "2022-blake3-aes-128-gcm" {
+				size = 16
+			}
+			for _, k := range strings.Split(c.Auth, ":") {
+				if !validKey(k, size) {
+					return bad("password")
+				}
+			}
+		default:
 			return bad("method")
 		}
-	case "hysteria2":
-		if !c.TLS || c.Transport != "udp" {
-			return bad("transport")
+	case "anytls":
+		if !c.TLS || c.Transport != "tcp" {
+			return bad("tls")
+		}
+	case "hysteria2", "hysteria", "tuic":
+		if !c.TLS {
+			return bad("tls")
+		}
+		if c.Protocol == "tuic" {
+			if !uuid.MatchString(c.TUIC.UUID) || strings.Trim(c.TUIC.UUID, "0-") == "" {
+				return bad("uuid")
+			}
+			if !slices.Contains([]string{"", "cubic", "new_reno", "bbr"}, c.TUIC.Congestion) {
+				return bad("congestion-controller")
+			}
+			if !slices.Contains([]string{"", "native", "quic"}, c.TUIC.Relay) {
+				return bad("udp-relay-mode")
+			}
+		}
+		if c.Protocol == "hysteria" {
+			if c.Hysteria.Up <= 0 || c.Hysteria.Up > 65535 {
+				return bad("up")
+			}
+			if c.Hysteria.Down <= 0 || c.Hysteria.Down > 65535 {
+				return bad("down")
+			}
+		}
+	case "wireguard":
+		w := c.WireGuard
+		if c.TLS {
+			return bad("tls")
+		}
+		if !validKey(c.Auth, 32) {
+			return bad("private-key")
+		}
+		if !validKey(w.PeerKey, 32) {
+			return bad("public-key")
+		}
+		if w.PreSharedKey != "" && !validKey(w.PreSharedKey, 32) {
+			return bad("pre-shared-key")
+		}
+		if w.IP == "" && w.IPv6 == "" || w.IP != "" && !validLocalIP(w.IP, false) {
+			return bad("ip")
+		}
+		if w.IPv6 != "" && !validLocalIP(w.IPv6, true) {
+			return bad("ipv6")
+		}
+		if w.MTU != 0 && (w.MTU < 576 || w.MTU > 65535) {
+			return bad("mtu")
 		}
 	default:
 		return bad("protocol")

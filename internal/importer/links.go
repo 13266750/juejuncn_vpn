@@ -71,6 +71,7 @@ func (p *parser) links(data []byte) *catalog.Issue {
 
 func vmess(s string) (catalog.Node, *catalog.Issue) {
 	var n catalog.Node
+	n.Protocol = "vmess"
 	b, e := unbase(s)
 	if e != nil {
 		return n, e
@@ -80,10 +81,10 @@ func vmess(s string) (catalog.Node, *catalog.Issue) {
 		return n, e
 	}
 	f := inspect(m)
+	f.certificates()
 	if f.has("v") && f.num("v", true) != 2 {
 		f.fail(unsupported("v"))
 	}
-	n.Protocol = "vmess"
 	n.Alias = f.str("ps", "")
 	n.Server = f.need("add")
 	n.Port = f.num("port", true)
@@ -92,12 +93,16 @@ func vmess(s string) (catalog.Node, *catalog.Issue) {
 		f.fail(unsupported("aid"))
 	}
 	f.expect("scy", "auto")
-	if t := f.str("type", ""); t != "" && t != "none" {
-		f.fail(unsupported("type"))
-	}
 	n.Transport = f.str("net", "tcp")
-	n.Path = f.str("path", "")
-	n.Host = f.str("host", "")
+	linkTransport(f, &n)
+	if t := f.str("type", ""); t != "" && t != "none" {
+		if n.Transport == "grpc" && n.Mode == "" {
+			n.Mode = t
+		} else {
+			f.fail(unsupported("type"))
+		}
+	}
+	n.Fingerprint = f.str("fp", "")
 	switch f.str("tls", "") {
 	case "", "none":
 	case "tls":
@@ -112,19 +117,21 @@ func vmess(s string) (catalog.Node, *catalog.Issue) {
 
 func parseLink(line string) (catalog.Node, *catalog.Issue) {
 	var n catalog.Node
-	if !catalog.Text(line, maxLine) || strings.ContainsAny(line, " \\") {
+	raw, frag, _ := strings.Cut(line, "#")
+	scheme, body, ok := strings.Cut(raw, "://")
+	if !ok {
+		return n, invalid("scheme")
+	}
+	scheme = strings.ToLower(scheme)
+	n.Protocol = scheme
+	if !catalog.Text(line, maxLine) || strings.ContainsAny(raw, " \\") {
 		return n, invalid("link")
 	}
-	raw, frag, _ := strings.Cut(line, "#")
 	alias, err := url.PathUnescape(frag)
 	if err != nil || strings.Contains(frag, "#") {
 		return n, invalid("fragment")
 	}
 	n.Alias = alias
-	scheme, body, ok := strings.Cut(raw, "://")
-	if !ok {
-		return n, invalid("scheme")
-	}
 	switch scheme {
 	case "vmess":
 		v, e := vmess(body)
@@ -134,12 +141,13 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 		return v, e
 	case "hy2", "hysteria2":
 		n.Protocol = "hysteria2"
-	case "vless", "trojan":
-		n.Protocol = scheme
-	case "ss":
+	case "hysteria", "hysteria1", "hy":
+		n.Protocol = "hysteria"
+	case "wireguard", "wg":
+		n.Protocol = "wireguard"
+	case "ss", "shadowsocks":
+		scheme = "ss"
 		n.Protocol = "shadowsocks"
-	default:
-		return n, unsupported("protocol")
 	}
 	main, query, _ := strings.Cut(body, "?")
 	params, err := url.ParseQuery(query)
@@ -148,12 +156,31 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 	}
 	m := object{}
 	for k, v := range params {
-		if len(v) != 1 || !catalog.Text(k, 64) || !catalog.Text(v[0], 2048) {
+		if len(v) != 1 || !catalog.Text(k, 64) || v[0] != "" && !catalog.Text(v[0], 2048) {
+			if certField(k) != "" {
+				return n, unsafeField(certField(k))
+			}
 			return n, invalid("query")
 		}
 		m[k] = v[0]
 	}
 	f := inspect(m)
+	f.certificates()
+	if t, ok := m["type"].(string); ok {
+		n.Transport = t
+	}
+	switch n.Protocol {
+	case "tuic", "hysteria", "hysteria2", "wireguard":
+		n.Transport = "udp"
+	case "shadowsocks", "vless", "trojan", "anytls":
+	default:
+		f.fail(unsupported("protocol"))
+		return n, f.finish()
+	}
+	// Do not downgrade a certificate rejection to a skippable parse error.
+	if f.err != nil && n.Protocol != "shadowsocks" {
+		return n, f.err
+	}
 	main = strings.TrimSuffix(main, "/")
 	legacy := scheme == "ss" && !strings.Contains(main, "@")
 	if legacy {
@@ -171,7 +198,10 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 			endpoint = main[pos+1:]
 		}
 	}
-	if !ok || strings.ContainsAny(endpoint, "/@%") || scheme != "ss" && strings.Contains(rawUser, "/") {
+	if !ok && n.Protocol == "hysteria" {
+		rawUser, endpoint, ok = "", main, true
+	}
+	if !ok || strings.ContainsAny(endpoint, "/@%") || scheme != "ss" && n.Protocol != "wireguard" && strings.Contains(rawUser, "/") {
 		return n, invalid("authority")
 	}
 	host, port, err := net.SplitHostPort(endpoint)
@@ -210,27 +240,48 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 		return n, invalid("userinfo")
 	}
 	n.Auth = rawUser
-	n.SNI = f.str("sni", "")
+	if n.Protocol == "wireguard" {
+		wireGuardOptions(f, &n)
+		return n, f.finish()
+	}
+	n.SNI = f.option("sni", "peer", "servername")
+	n.ALPN = f.str("alpn", "")
 	n.TLS = true
-	if scheme == "hy2" || scheme == "hysteria2" {
-		n.Transport = "udp"
-		if v := f.str("insecure", "0"); v != "0" && v != "false" {
-			f.fail(unsafeField("insecure"))
+	switch n.Protocol {
+	case "hysteria2":
+		return n, f.finish()
+	case "hysteria":
+		if n.Auth == "" {
+			n.Auth = f.option("auth", "auth_str", "auth-str")
 		}
+		hysteriaOptions(f, &n)
+		return n, f.finish()
+	case "tuic":
+		n.TUIC.UUID, n.Auth, ok = strings.Cut(rawUser, ":")
+		if !ok {
+			f.fail(invalid("userinfo"))
+		}
+		tuicOptions(f, &n)
+		return n, f.finish()
+	case "anytls":
+		f.expect("security", "tls")
+		f.expect("type", "tcp")
 		return n, f.finish()
 	}
 	n.Transport = f.str("type", "tcp")
-	n.Host = f.str("host", "")
-	n.Path = f.str("path", "")
-	n.ALPN = f.str("alpn", "")
+	linkTransport(f, &n)
+	if n.Transport == "tcp" {
+		f.expect("headerType", "none")
+	}
+	n.Fingerprint = f.str("fp", "")
 	if scheme == "vless" {
 		f.expect("encryption", "none")
 		security := f.need("security")
 		switch security {
 		case "tls":
+			f.expect("flow", "")
 		case "reality":
-			n.Flow = f.need("flow")
-			n.Fingerprint = f.need("fp")
+			n.Flow = f.str("flow", "")
 			n.PublicKey = f.need("pbk")
 			n.ShortID = f.need("sid")
 		default:

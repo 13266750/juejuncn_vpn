@@ -366,6 +366,12 @@ func (f fields) finish() *catalog.Issue {
 			return f.err
 		}
 	}
+	for _, k := range []string{"flow", "fp", "alpn", "sni", "peer", "serviceName", "authority", "security", "tls", "token", "encryption", "headerType", "mode", "extra", "ports", "mport", "plugin-opts", "packet-encoding", "udp-over-tcp", "client-fingerprint", "fingerprint", "smux", "h2-opts", "http-opts", "reality-opts", "grpc-opts", "xhttp-opts", "ws-opts", "httpupgrade-opts", "peers", "dns", "auth", "protocol", "network", "transport"} {
+		if f.has(k) {
+			f.fail(unsupported(k))
+			return f.err
+		}
+	}
 	if len(f.m) > 0 {
 		f.fail(unsupported("unknown"))
 	}

@@ -72,6 +72,7 @@ export interface GroupView {
 }
 
 export interface ImportDelta {
+    "rejected": ImportRejection[] | null;
     "added": number;
     "kept": number;
     "removed": number;
@@ -100,6 +101,14 @@ export interface ImportPreview {
     "profile": ProfileView;
     "nodes": NodeView[] | null;
     "groups": GroupView[] | null;
+}
+
+export interface ImportRejection {
+    "index": number;
+    "protocol": string;
+    "transport": string;
+    "field": string;
+    "reason": string;
 }
 
 export interface InstalledView {

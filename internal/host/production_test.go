@@ -95,6 +95,14 @@ func TestProductionManualPlan(t *testing.T) {
 			if tc.kind == engine.Mihomo {
 				features |= render.VMess | render.VLESS | render.Vision | render.WebSocket | render.Shadowsocks | render.Hysteria2
 			}
+			switch tc.version {
+			case "1.14.13":
+				features |= render.VMess | render.VLESS | render.WebSocket | render.Shadowsocks | render.Shadowsocks2022 | render.GRPC | render.HTTPUpgrade | render.TLSFingerprint | render.TUIC | render.Hysteria | render.Hysteria2 | render.AnyTLS
+			case "26.12.31":
+				features |= render.VMess | render.VLESS | render.WebSocket | render.Shadowsocks | render.Vision | render.GRPC | render.XHTTP | render.HTTPUpgrade | render.TLSFingerprint | render.Reality
+			case "1.19.36":
+				features |= render.GRPC | render.Shadowsocks2022 | render.TLSFingerprint | render.TUIC | render.Hysteria | render.AnyTLS | render.WireGuard
+			}
 			if v.Features != features || v.Capabilities.TUN || v.Capabilities.ClashAPI {
 				t.Fatal("unexpected feature set")
 			}

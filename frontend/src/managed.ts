@@ -19,8 +19,8 @@ export const compatible = (mask: number) => !Number.isInteger(mask) || mask < 0 
 export const localName = (name: string, kind: '节点' | '配置' | '分组' | '来源') =>
   name?.startsWith(kind + ' ') && /^\d{1,6}$/.test(name.slice(kind.length + 1)) ? name : kind + '（编号未知）'
 export const protocol = (name: string) =>
-  ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria2'].includes(name) ? name : '协议未知'
-export const supportsTCP = (name: string) => ['vmess', 'vless', 'trojan', 'shadowsocks'].includes(name)
+  ['vmess', 'vless', 'trojan', 'shadowsocks', 'hysteria2', 'hysteria', 'anytls', 'tuic', 'wireguard'].includes(name) ? name : '协议未知'
+export const supportsTCP = (name: string) => ['vmess', 'vless', 'trojan', 'shadowsocks', 'anytls'].includes(name)
 export const decimal = (value: string, unit: string) =>
   typeof value === 'string' && /^\d{1,24}$/.test(value) ? BigInt(value).toLocaleString('zh-CN') + unit : '未知'
 export const bytes = (value: string) => decimal(value, ' B')
