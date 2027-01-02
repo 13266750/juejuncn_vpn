@@ -33,7 +33,7 @@ import (
 
 // The selected nodes are TCP probe targets only. No test credentials are sent.
 // Requests to the policy probe and the in-VM fixture have explicit direct rules.
-const m6Input = `proxies:
+const m6InputBase = `proxies:
   - {name: A, type: trojan, server: cp.cloudflare.com, port: 443, password: synthetic-a}
   - {name: B, type: trojan, server: www.cloudflare.com, port: 443, password: synthetic-b}
 proxy-groups:
@@ -42,6 +42,13 @@ rules:
   - DOMAIN,unused.invalid,choice
   - DOMAIN,cp.cloudflare.com,DIRECT
   - IP-CIDR,127.0.0.0/8,DIRECT
+`
+
+const m6Input = m6InputBase + "  - MATCH,REJECT"
+
+// The proxy fixture's catch-all must not reject the probe's own CRL fetches.
+// This exact host is not added to user policies or to the other VM fixtures.
+const m6ProxyInput = m6InputBase + `  - DOMAIN,` + m6CRLHost + `,DIRECT
   - MATCH,REJECT`
 
 func m6Guard(t *testing.T) string {
@@ -147,9 +154,13 @@ func m6Open(t *testing.T, root string, vm *corestore.M1VM, archive *string) *Man
 }
 
 func m6Import(t *testing.T, m *ManagedCoordinator) catalog.ProfileView {
+	return m6ImportProfile(t, m, m6Input)
+}
+
+func m6ImportProfile(t *testing.T, m *ManagedCoordinator, input string) catalog.ProfileView {
 	t.Helper()
 	c := m.Snapshot().ManagedCursor
-	pre, p := m.PreviewImport(t.Context(), c, ManagedInput{Options: importer.Options{Format: catalog.Clash}, Data: []byte(m6Input)})
+	pre, p := m.PreviewImport(t.Context(), c, ManagedInput{Options: importer.Options{Format: catalog.Clash}, Data: []byte(input)})
 	m6Check(t, "import", p)
 	m6Check(t, "commit-import", m.CommitImport(t.Context(), c, pre.ID))
 	if len(pre.Profile.Groups) != 1 || len(pre.Profile.Nodes) != 2 {
@@ -308,12 +319,16 @@ func m6Observe(t *testing.T, m *ManagedCoordinator, v ManagedSnapshot) {
 	t.Logf("M6 STATS PASS rows %d", page.Total)
 }
 
-// Use WinINet's preconfigured proxy, without supplying an explicit proxy URL.
-func m6SystemRequest(target string) (uint32, uintptr) {
+const (
+	m6Preconfig = 0 // INTERNET_OPEN_TYPE_PRECONFIG
+	m6Direct    = 1 // Only for the CRL reachability control.
+)
+
+func m6SystemRequest(target string, access uintptr) (uint32, uintptr) {
 	dll := windows.NewLazySystemDLL("wininet.dll")
 	closeHandle := dll.NewProc("InternetCloseHandle")
 	a, _ := windows.UTF16PtrFromString("M6B")
-	h, _, openErr := dll.NewProc("InternetOpenW").Call(uintptr(unsafe.Pointer(a)), 0, 0, 0, 0)
+	h, _, openErr := dll.NewProc("InternetOpenW").Call(uintptr(unsafe.Pointer(a)), access, 0, 0, 0)
 	if h == 0 {
 		return 0, uintptr(openErr.(windows.Errno))
 	}
@@ -393,6 +408,7 @@ func m6Take(t *testing.T, m *ManagedCoordinator, v ManagedSnapshot) {
 }
 
 func m6Proxy(t *testing.T, m *ManagedCoordinator, k engine.Kind) {
+	m6ImportProfile(t, m, m6ProxyInput)
 	baseline, code := sysproxy.M6Baseline()
 	if code != "" {
 		t.Fatalf("M6 PROXY BLOCKED %s", code)
@@ -421,22 +437,26 @@ func m6Proxy(t *testing.T, m *ManagedCoordinator, k engine.Kind) {
 		time.Sleep(1200 * time.Millisecond)
 	}
 	before, _ := m.Traffic(v.Generation)
-	status, winCode := m6SystemRequest("https://cp.cloudflare.com/generate_204")
-	t.Logf("M6 HTTPS status %d error %d", status, winCode)
-	if status != 204 {
-		status, winCode = m6SystemRequest("http://cp.cloudflare.com/generate_204")
-		t.Logf("M6 HTTP status %d error %d", status, winCode)
-	}
-	ok := status == 204
+	httpsStatus, httpsErr := m6SystemRequest("https://cp.cloudflare.com/generate_204", m6Preconfig)
+	t.Logf("M6 HTTPS status %d error %d", httpsStatus, httpsErr)
+	httpStatus, httpErr := m6SystemRequest("http://cp.cloudflare.com/generate_204", m6Preconfig)
+	t.Logf("M6 HTTP status %d error %d", httpStatus, httpErr)
 	time.Sleep(1300 * time.Millisecond)
 	after, _ := m.Traffic(v.Generation)
+	if httpsStatus != 204 {
+		t.Errorf("M6 HTTPS FAIL %s", m6HTTPSFailure(httpsErr))
+	}
+	// Only probe distribution points after WinINet and traffic sampling.
+	// Diagnostic requests must not warm caches or count as proxy evidence.
+	m6CheckCRL(t, v.HTTP)
 	m6Stop(t, m, v)
 	if !baseline() {
 		t.Fatal("M6 PROXY FAIL stop")
 	}
 	t.Log("M6 PROXY PASS stop restored")
-	if !ok || !before.Available || !after.Available || before.DownloadTotal == after.DownloadTotal {
-		t.Errorf("M6 WININET FAIL http204=%t counters=%t", ok, after.Available && before.DownloadTotal != after.DownloadTotal)
+	counters := before.Available && after.Available && after.DownloadTotal > before.DownloadTotal
+	if httpStatus != 204 || !counters {
+		t.Errorf("M6 WININET FAIL http204=%t counters=%t", httpStatus == 204, counters)
 	} else {
 		t.Log("M6 WININET PASS http204 counters")
 	}
@@ -580,7 +600,7 @@ func TestM6VM(t *testing.T) {
 	}
 	if os.Getenv("M6_ONLY") == "proxy" {
 		if m6Install(t, vm, engine.SingBox) {
-			run("proxy", func(t *testing.T, m *ManagedCoordinator, _ *string) { m6Import(t, m); m6Proxy(t, m, engine.SingBox) })
+			run("proxy", func(t *testing.T, m *ManagedCoordinator, _ *string) { m6Proxy(t, m, engine.SingBox) })
 		}
 		return
 	}
@@ -625,7 +645,7 @@ func TestM6VM(t *testing.T) {
 		})
 		if k == engine.SingBox {
 			run("switch", func(t *testing.T, m *ManagedCoordinator, _ *string) { p := m6Import(t, m); m6Switch(t, m, p, k) })
-			run("proxy", func(t *testing.T, m *ManagedCoordinator, _ *string) { m6Import(t, m); m6Proxy(t, m, k) })
+			run("proxy", func(t *testing.T, m *ManagedCoordinator, _ *string) { m6Proxy(t, m, k) })
 			t.Run("recover", func(t *testing.T) { m6Recovery(t, vm, filepath.Join(vm.Private, catalog.NewID())) })
 		}
 	}
