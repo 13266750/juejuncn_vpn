@@ -1,13 +1,13 @@
 # juejuncn VPN
 
-使用 Go、Wails v3、React 19 和 TypeScript 构建的自管内核桌面客户端。十一页统一使用 `ManagedService`，由 Go 宿主管理 sing-box 和 Xray 的版本、配置、进程与系统接入。
+使用 Go、Wails v3、React 19 和 TypeScript 构建的自管内核桌面客户端。十一页统一使用 `ManagedService`，由 Go 宿主管理 sing-box、Xray 和 mihomo 的版本、配置、进程与系统接入。
 
-**开发中，暂不发布。** 当前目标为 Windows 11 x64，需要 WebView2。Windows x64 正式构建仅批准 sing-box 1.14.13 和 Xray 26.12.31 的指定官方发行包。参见[审批与隔离验收](docs/71-Windows双内核生产审批与验收.md)和[架构与验收计划](docs/47-自管内核客户端架构设计.md)。
+**开发中，暂不发布。** 当前目标为 Windows 11 x64，需要 WebView2。Windows x64 限定 sing-box 1.14.13、1.14.12，Xray 26.12.31、26.12.22 和 mihomo 1.19.36、1.19.35 的指定官方发行包。参见[三核准入、安装回切与睡眠验收](docs/81-Windows三核准入与安装回切.md)和[架构与验收计划](docs/47-自管内核客户端架构设计.md)。
 
 ## 当前范围
 
 - 普通用户可管理候选配置、粘贴订阅内容、编辑分组与路由。保存候选后需另行预览并确认应用。没有自动抓取订阅或启动内核的流程。
-- 核心管理可查看本地清单并手动查询、安装和选用已审批版本。两核开放的配置能力限 Trojan、TLS、路由与拒绝规则，不自动升级。TUN 继续禁用。
+- 核心管理可查看本地清单并手动查询、安装和选用已审批版本，不自动升级。sing-box 与 Xray 支持 Trojan、TLS、路由与拒绝规则，mihomo 的能力见[第 72 篇](docs/72-Windows第三内核mihomo接入与验收.md)。仅 sing-box 1.14.13 可进入 TUN 检查。
 - 日志显示分类事件，诊断显示托管状态。遇到代理或 TUN 恢复警告，先在设置中核对并恢复，再退出或更换版本。
 
 ## 构建与测试
@@ -52,7 +52,7 @@ go build -tags production,m1smoke -trimpath -buildvcs=false -ldflags="-H windows
 
 ## 验证边界
 
-离线测试使用合成数据和平台替身。[双内核验收](docs/71-Windows双内核生产审批与验收.md)记录了隔离来宾的实际测试范围。TUN 实启、升级目录和跨平台桌面行为尚待验收。
+离线测试使用合成数据和平台替身。Windows 的 [TUN 验证](docs/76-Windows受监督sing-box差分归属与强杀恢复.md)和 [MSI 升级回切验证](docs/81-Windows三核准入与安装回切.md)均限指定隔离来宾。macOS 和 Linux 桌面仍待实测。
 
 ## 文档导航
 

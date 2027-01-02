@@ -3,8 +3,13 @@
   <Product Id="*" Name="juejuncn VPN" Language="1033" Version="$(var.AppVersion)"
            Manufacturer="juejuncn_vpn" UpgradeCode="B91FA852-BDBA-4C42-B47D-8E06B5FF1AE0">
     <Package InstallerVersion="500" InstallScope="perUser" InstallPrivileges="limited" Compressed="yes"/>
-    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+    <!-- Keep the previous registration through file copy and cancellation.
+         The two releases share the same component GUID, key path and files. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallExecute"
                   DowngradeErrorMessage="A newer version is installed. Follow the documented rollback procedure."/>
+    <InstallExecuteSequence>
+      <InstallExecute After="PublishProduct"/>
+    </InstallExecuteSequence>
     <MediaTemplate EmbedCab="yes"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
     <Directory Id="TARGETDIR" Name="SourceDir">

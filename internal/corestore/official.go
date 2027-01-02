@@ -82,7 +82,7 @@ type approval struct {
 	tun         bool
 }
 
-// Manual-mode releases from docs/71 and docs/72. Only the exact sing-box
+// Manual-mode releases from docs/71, docs/72 and docs/81. Only the exact sing-box
 // asset can attempt the additional protected Windows TUN gates (docs/76).
 // A republished asset needs its own acceptance, even at the same tag.
 func approvedVersions() []approval {
@@ -92,10 +92,16 @@ func approvedVersions() []approval {
 	return []approval{
 		{kind: Mihomo, version: "1.19.36", id: 934760264, size: 24829029,
 			digest: "sha256:be7d4d65be38412824e1e2b0a416ca05ddacaaf74153756b4f0b7285c678cde7"},
+		{kind: Mihomo, version: "1.19.35", id: 869492338, size: 22403183,
+			digest: "sha256:802bfedf75c9ae55dbf8140941467dffb38750e802a2332dc3f6ad66fc436a18"},
 		{kind: SingBox, version: "1.14.13", id: 977324468, size: 31412280, tun: true,
 			digest: "sha256:1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11"},
+		{kind: SingBox, version: "1.14.12", id: 959052444, size: 31405525,
+			digest: "sha256:9ac21f14aa2b5e7c9f93109959403fcdbce16932af774e134c34f0ee0da89a47"},
 		{kind: Xray, version: "26.12.31", id: 976034009, size: 17187063,
 			digest: "sha256:541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3"},
+		{kind: Xray, version: "26.12.22", id: 922437879, size: 17059899,
+			digest: "sha256:911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d"},
 	}
 }
 

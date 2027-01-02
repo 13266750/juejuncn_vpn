@@ -34,9 +34,15 @@ rules:
 }
 
 func TestMihomoProfile(t *testing.T) {
+	for _, version := range []string{"1.19.36", "1.19.35"} {
+		t.Run(version, func(t *testing.T) { testMihomoProfile(t, version) })
+	}
+}
+
+func testMihomoProfile(t *testing.T, version string) {
 	h, proxy := managedDesktop(t)
 	h.opts.Features = nil
-	h.reg[engine.Mihomo] = "1.19.36"
+	h.reg[engine.Mihomo] = version
 	h.save(mihomoSample())
 	plan := h.preview(catalog.Mihomo)
 	if plan.Summary.Nodes != 5 || plan.Summary.Compatible != catalog.Meta || plan.Summary.Observe {
@@ -62,10 +68,13 @@ func TestProductionManualPlan(t *testing.T) {
 		version, other, tun string
 	}{
 		{engine.SingBox, "1.14.13", "26.12.31", "tun_unverified"},
+		{engine.SingBox, "1.14.12", "26.12.22", "tun_unverified"},
 		{engine.Xray, "26.12.31", "1.14.13", "tun_unavailable"},
+		{engine.Xray, "26.12.22", "1.14.12", "tun_unavailable"},
 		{engine.Mihomo, "1.19.36", "1.14.13", "tun_unavailable"},
+		{engine.Mihomo, "1.19.35", "1.14.12", "tun_unavailable"},
 	} {
-		t.Run(string(tc.kind), func(t *testing.T) {
+		t.Run(string(tc.kind)+"/"+tc.version, func(t *testing.T) {
 			h := newManagedHarness(t)
 			h.opts.Features = nil
 			h.opts.UDPAvailable = false

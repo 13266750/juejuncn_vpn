@@ -28,8 +28,30 @@ import (
 // supervisor. The opt-in permits real downloads only in a fresh VMware guest
 // test directory containing just this untagged test executable.
 func TestProductionVM(t *testing.T) {
+	type release struct{ kind, version, tun string }
+	cases := []release{
+		{catalog.SingBox, "1.14.13", "tun_permission"},
+		{catalog.Xray, "26.12.31", "tun_unavailable"},
+	}
+	folder := "Release71"
 	mihomo := os.Getenv("RELEASE72_VM") == "windows-amd64"
-	if !mihomo && os.Getenv("RELEASE71_VM") != "windows-amd64" {
+	if kind := os.Getenv("RELEASE81_VM"); kind != "" {
+		switch kind {
+		case catalog.SingBox:
+			cases = []release{{kind, "1.14.12", "tun_unverified"}}
+		case catalog.Xray:
+			cases = []release{{kind, "26.12.22", "tun_unavailable"}}
+		case catalog.Mihomo:
+			cases = []release{{kind, "1.19.35", "tun_unavailable"}}
+		default:
+			t.Fatal("unknown VM case")
+		}
+		folder = "Release81-" + kind
+		mihomo = kind == catalog.Mihomo
+	} else if mihomo {
+		cases = []release{{catalog.Mihomo, "1.19.36", "tun_unavailable"}}
+		folder = "Release72"
+	} else if os.Getenv("RELEASE71_VM") != "windows-amd64" {
 		t.Skip("isolated VM only")
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\BIOS", registry.QUERY_VALUE)
@@ -40,10 +62,6 @@ func TestProductionVM(t *testing.T) {
 	model, _, err := key.GetStringValue("SystemProductName")
 	if err != nil || !strings.Contains(model, "VMware") || windows.GetCurrentProcessToken().IsElevated() {
 		t.Fatal("standard VMware session required")
-	}
-	folder := "Release71"
-	if mihomo {
-		folder = "Release72"
 	}
 	root := filepath.Join(os.Getenv("USERPROFILE"), folder)
 	exe, err := os.Executable()
@@ -56,7 +74,7 @@ func TestProductionVM(t *testing.T) {
 	}
 	// Optional guest-only DNS for networks where the VM's default resolution
 	// of github.com times out. No static answers, HTTP changes or OS writes.
-	if os.Getenv("RELEASE71_DNS") == "223.5.5.5" || os.Getenv("RELEASE72_DNS") == "223.5.5.5" {
+	if os.Getenv("RELEASE71_DNS") == "223.5.5.5" || os.Getenv("RELEASE72_DNS") == "223.5.5.5" || os.Getenv("RELEASE81_DNS") == "223.5.5.5" {
 		previous := net.DefaultResolver
 		defer func() { net.DefaultResolver = previous }()
 		net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -86,20 +104,13 @@ func TestProductionVM(t *testing.T) {
 	preview, p := m.PreviewImport(ctx, c, input)
 	assertManaged(t, p, "")
 	assertManaged(t, m.CommitImport(ctx, c, preview.ID), "")
-	type release struct{ kind, version, tun string }
-	cases := []release{
-		{catalog.SingBox, "1.14.13", "tun_permission"},
-		{catalog.Xray, "26.12.31", "tun_unavailable"},
-	}
-	if mihomo {
-		cases = []release{{catalog.Mihomo, "1.19.36", "tun_unavailable"}}
-	}
 	for _, tc := range cases {
 		if !t.Run(tc.kind, func(t *testing.T) {
+			wantTun := tc.kind == catalog.SingBox && tc.version == "1.14.13"
 			r := requestFor(s)
 			installProductionVM(t, s, tc.kind, tc.version)
 			installed := bindingData(t, s.CoreList(ctx, r, tc.kind))
-			if installed.Selected != "" || len(installed.Installed) != 1 || installed.Installed[0].Version != tc.version || installed.Installed[0].Capabilities != (CoreCapabilities{Verified: true, TUN: tc.kind == catalog.SingBox}) {
+			if installed.Selected != "" || len(installed.Installed) != 1 || installed.Installed[0].Version != tc.version || installed.Installed[0].Capabilities != (CoreCapabilities{Verified: true, TUN: wantTun}) {
 				t.Fatal("installed identity")
 			}
 			bindingData(t, s.CoreSetActive(ctx, r, tc.kind, tc.version, installed.Revision))
@@ -113,7 +124,7 @@ func TestProductionVM(t *testing.T) {
 			bindingData(t, s.Start(ctx, r, plan.ID))
 			r = requestFor(s)
 			v := bindingData(t, s.Refresh(ctx, r))
-			if v.Kind != tc.kind || v.Version != tc.version || v.Phase != string(engine.Ready) || v.Mode != render.Manual || v.Stale || v.Host != "127.0.0.1" || v.HTTP == 0 || v.SOCKS == 0 || !v.Verified || v.TUN != (tc.kind == catalog.SingBox) || v.ProxyActive || guestCores(t, tc.kind) != 1 {
+			if v.Kind != tc.kind || v.Version != tc.version || v.Phase != string(engine.Ready) || v.Mode != render.Manual || v.Stale || v.Host != "127.0.0.1" || v.HTTP == 0 || v.SOCKS == 0 || !v.Verified || v.TUN != wantTun || v.ProxyActive || guestCores(t, tc.kind) != 1 {
 				t.Fatal("missing ready evidence")
 			}
 			bindingError(t, s.PreviewTun(ctx, r, true), tc.tun)
@@ -145,13 +156,27 @@ func installProductionVM(t *testing.T, s *ManagedService, kind, version string) 
 	ctx := t.Context()
 	for attempt := 1; ; attempt++ {
 		r := requestFor(s)
-		offers := bindingData(t, s.CoreAvailable(ctx, r, kind))
+		list := s.CoreAvailable(ctx, r, kind)
+		if attempt < 4 && (list.Issue.Code == string(corestore.TimedOut) || list.Issue.Code == string(corestore.Unavailable)) {
+			t.Log("retry discovery", list.Issue.Code)
+			continue
+		}
+		offers := bindingData(t, list)
 		found := false
 		for _, o := range offers.Items {
-			if o.Version == version && !found && o.Capabilities == (CoreCapabilities{Verified: true, TUN: kind == catalog.SingBox}) && o.Blocked.Code == "" {
-				found = true
-			} else if o.Capabilities.Verified || o.Blocked.Code == "" {
+			if !o.Capabilities.Verified && o.Blocked.Code != "" {
+				continue
+			}
+			// The other tested version may be visible too. Never substitute it.
+			want := CoreCapabilities{Verified: true, TUN: kind == catalog.SingBox && o.Version == "1.14.13"}
+			if productionFeatures(engine.Kind(kind), o.Version) == 0 || o.Capabilities != want || o.Blocked.Code != "" {
 				t.Fatal("unexpected approval")
+			}
+			if o.Version == version {
+				if found {
+					t.Fatal("duplicate offer")
+				}
+				found = true
 			}
 		}
 		if !found {

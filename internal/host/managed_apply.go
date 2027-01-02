@@ -21,14 +21,15 @@ type ManagedPlanPreview struct {
 	Observation Issue
 }
 
-// Manual-mode features exercised in docs/71 and docs/72. Apply only after
+// Manual-mode features exercised in docs/71, docs/72 and docs/81. Apply only after
 // checking the installed asset. New approvals need separate render evidence.
 func productionFeatures(kind engine.Kind, version string) render.Features {
-	if kind == engine.Mihomo && version == "1.19.36" {
+	if kind == engine.Mihomo && (version == "1.19.36" || version == "1.19.35") {
 		return render.VMess | render.VLESS | render.Trojan | render.Shadowsocks | render.Hysteria2 |
 			render.Vision | render.WebSocket | render.TLS | render.Routing | render.Reject
 	}
-	if kind == engine.SingBox && version == "1.14.13" || kind == engine.Xray && version == "26.12.31" {
+	if kind == engine.SingBox && (version == "1.14.13" || version == "1.14.12") ||
+		kind == engine.Xray && (version == "26.12.31" || version == "26.12.22") {
 		return render.Trojan | render.TLS | render.Routing | render.Reject
 	}
 	return 0
