@@ -58,14 +58,15 @@ export function ImportPanel({ m, profiles, update }: Props) {
     const value = (key: string) => String(fields.get(key) ?? '')
     const ids = update?.profile.sourceIds ?? []
     const contents = update ? ids.map((_, i) => value('body' + i)) : [value('body0')]
-    const error = contents.map(validate).find(Boolean)
+    const fetchBody = subscription && !contents[0]?.trim()
+    const error = fetchBody ? '' : contents.map(validate).find(Boolean)
     if (error) return invalid(error)
     const input: ImportInput = {
-      format, name: value('name').trim(), text: contents[0]!, subscription: value('address').trim(),
+      format, name: value('name').trim(), text: fetchBody ? '' : contents[0]!, subscription: value('address').trim(),
       nodesOnly: fields.has('nodesOnly'), validOnly: fields.has('validOnly'), updateProfile: target?.id ?? '',
     }
     if (!update) {
-      if (!target && !input.name) return invalid('请填写配置名称。')
+      if (!subscription && !target && !input.name) return invalid('请填写配置名称。')
       if (subscription && !isSubscription(input.subscription)) return invalid('请使用不含用户信息和片段的 HTTPS 订阅地址。')
     }
     // The only copy handed to the bridge is the one-shot argument. A receipt
@@ -79,6 +80,7 @@ export function ImportPanel({ m, profiles, update }: Props) {
   return <section className="panel block" aria-label={update ? '订阅更新' : '导入配置'}>
     <h2><ClipboardPaste aria-hidden />{update ? '更新订阅内容' : '导入配置'}</h2>
     <p>{update ? '请逐份粘贴此配置全部来源的最新正文，不会联网拉取。取消或预览失败会保留旧版本。'
+      : subscription ? '只需填写可信的 HTTPS 订阅地址，点击「预览导入」获取正文。确认导入后才保存到本机。'
       : '仅粘贴可信内容。名称和正文随预览一次提交，确认时只使用预览编号。界面仅显示本地编号。'}</p>
     <form className="stack" autoComplete="off" onSubmit={submit} onReset={reset}>
       {!update && <>
@@ -91,11 +93,11 @@ export function ImportPanel({ m, profiles, update }: Props) {
           {!subscription && once.length > 0 && <label className="field">保存目标<select value={replace}
             onChange={e => replaceAt(Number(e.target.value))}><option value={-1}>新建配置</option>
             {once.map((p, i) => <option key={p.id} value={i}>覆盖 {localName(p.label, '配置')}</option>)}</select></label>}
-          {!target && <label className="field">配置名称<input name="name" required maxLength={128} {...privateInput} /></label>}
+          {!target && <label className="field">配置名称<input name="name" required={!subscription} placeholder={subscription ? '选填' : undefined} maxLength={128} {...privateInput} /></label>}
         </div>
         {target && <p>仅可覆盖同格式的一次性配置，沿用已有名称。</p>}
         {subscription && <><label className="field">HTTPS 订阅地址<input type="password" name="address" required {...privateInput} /></label>
-          <p>地址将保存在本机，仍须粘贴正文。此版本不按地址抓取或自动更新。</p></>}
+          <p>正文选填。留空时将直连订阅服务器，服务器可见当前公网地址。已粘贴正文时不会联网。不会自动更新。</p></>}
         {format === 'links' || format === 'clash' ? <div className="row">
           <label className="choice"><input type="checkbox" name="validOnly" />仅保留有效节点</label>
           {format === 'clash' && !target && <label className="choice"><input type="checkbox" name="nodesOnly" />仅导入节点，忽略原分组和规则</label>}
@@ -105,7 +107,8 @@ export function ImportPanel({ m, profiles, update }: Props) {
       {(update ? update.profile.sourceIds ?? [] : ['']).map((id, i) => {
         const src = update?.sources.find(s => s.id === id)
         return <label className="field" key={i}>{src ? localName(src.label, '来源') + ' · ' + formatName(src.kind) + ' 正文' : '配置正文'}
-          <textarea name={'body' + i} className="private-body" required rows={4} {...privateInput} placeholder="粘贴后可预览，提交后正文将清空" /></label>
+          <textarea name={'body' + i} className="private-body" required={!subscription} rows={4} {...privateInput}
+            placeholder={subscription ? '选填，留空时按订阅地址获取' : '粘贴后可预览，提交后正文将清空'} /></label>
       })}
       {error && <span role="alert" className="field-error">{error}</span>}
       {changes.length > 0 && <Changes items={changes} />}

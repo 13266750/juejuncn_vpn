@@ -47,7 +47,37 @@ it('原生格式锁限制偏好，覆盖一次性配置必须显式指定', asyn
   expect(f.api.CancelPreview).toHaveBeenCalledWith(expect.anything(), 'import')
 })
 
-it('订阅要求安全地址和正文，只提交给预览，取消或离页清空', async () => {
+it('只填订阅地址可预览，提交后清空，确认只传预览编号', async () => {
+  const f = fixture()
+  await mount(f, '配置')
+  fill('导入方式', 'subscription')
+  expect((screen.getByLabelText('配置名称') as HTMLInputElement).required).toBe(false)
+  expect((screen.getByLabelText('配置正文') as HTMLTextAreaElement).required).toBe(false)
+  const address = 'https://subscription.invalid/'
+  fill('HTTPS 订阅地址', address)
+  expect(f.api.PreviewImport).not.toHaveBeenCalled()
+  await click('预览导入')
+  expect(f.api.PreviewImport.mock.calls[0]?.[1]?.[0]).toMatchObject({ subscription: address, text: '', name: '' })
+  expect(screen.queryByDisplayValue(address)).toBeNull()
+  expect(f.api.CommitImport).not.toHaveBeenCalled()
+  await click('确认导入')
+  expect(f.api.CommitImport).toHaveBeenCalledWith(expect.anything(), 'import')
+  expect(f.api.Start).not.toHaveBeenCalled()
+})
+
+it('获取订阅失败只显示固定原因，不回显输入', async () => {
+  const f = fixture()
+  f.api.PreviewImport.mockImplementation(async r => reply(r, null, 'source_tls'))
+  await mount(f, '配置')
+  fill('导入方式', 'subscription')
+  fill('HTTPS 订阅地址', 'https://subscription.invalid/')
+  await click('预览导入')
+  expect(document.body.textContent).toContain('证书验证失败。 · source_tls')
+  expect(document.body.textContent).not.toContain('subscription.invalid')
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('订阅也可手动粘贴正文，只提交给预览，取消或离页清空', async () => {
   const f = fixture()
   await mount(f, '配置')
   fill('导入方式', 'subscription')

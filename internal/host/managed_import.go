@@ -220,6 +220,9 @@ func (m *ManagedCoordinator) previewSources(ctx context.Context, cursor ManagedC
 			return out, managedIssue("source_timeout")
 		}
 		if f.err != nil {
+			if failure, ok := f.err.(sourceFailure); ok {
+				return out, managedIssue(string(failure))
+			}
 			return out, managedIssue("source_unavailable")
 		}
 		b := base

@@ -69,8 +69,6 @@ func publicIssue(p Issue) ManagedIssue {
 	switch p.Code {
 	case "unavailable":
 		local = Issue{Code: p.Code, Hint: "此功能尚不可用。"}
-	case "source_unavailable":
-		local.Hint = "无法获取订阅，请粘贴各来源的最新正文后重新预览。"
 	default:
 		if local.Code != p.Code {
 			if i := (corestore.Issue{Code: corestore.Code(p.Code)}); i.LocalHint() != "" {

@@ -44,9 +44,18 @@ func probeFailure(err error, fallback string) string {
 	}
 }
 
+// Azure's platform virtual IP is special despite passing ordinary global
+// unicast checks. Also reject zones before unmapping IPv4.
+func publicProbeIP(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Zone() != "" {
+		return false
+	}
+	s := ip.Unmap().String()
+	return catalog.Server(s) && s != "168.63.129.16"
+}
+
 // Validate every DNS answer, then dial one literal. A second lookup at
-// connect time could change the destination. Azure's platform virtual IP
-// is special despite passing ordinary global unicast checks.
+// connect time could change the destination.
 func (n probeNetwork) address(ctx context.Context, e testEndpoint) (string, string) {
 	if !e.tcp || !catalog.Server(e.server) || e.port < 1 || e.port > 65535 {
 		return "", "unsafe_address"
@@ -64,8 +73,7 @@ func (n probeNetwork) address(ctx context.Context, e testEndpoint) (string, stri
 		}
 	}
 	for _, a := range addrs {
-		a = a.Unmap()
-		if !a.IsValid() || !catalog.Server(a.String()) || a.String() == "168.63.129.16" {
+		if !publicProbeIP(a) {
 			return "", "unsafe_address"
 		}
 	}
@@ -102,12 +110,21 @@ const (
 )
 
 func (m *ManagedCoordinator) verifyProxy(ctx context.Context, r *managedRun, result *TestResult) {
+	status, body := m.proxyResponse(ctx, r, proxyCheckURL, result)
+	if result.Code == "" && (status != http.StatusNoContent || len(body) != 0) {
+		result.Code, result.LatencyMS = "unexpected_response", nil
+	}
+}
+
+// Only trusted Go callers choose the fixed HTTPS target. CONNECT proves the
+// local entry, not which outbound a general policy selected.
+func (m *ManagedCoordinator) proxyResponse(ctx context.Context, r *managedRun, target string, result *TestResult) (int, []byte) {
 	owns := func() bool {
 		return m.testReady(ctx, r) && m.engine.VerifyListener(ctx, r.generation, r.http)
 	}
 	if !owns() {
 		result.Code = "owner_unknown"
-		return
+		return 0, nil
 	}
 	loopback := r.http.Address()
 	proxy := &url.URL{Scheme: "http", Host: loopback}
@@ -142,7 +159,11 @@ func (m *ManagedCoordinator) verifyProxy(ctx context.Context, r *managedRun, res
 		},
 	}
 	defer t.CloseIdleConnections()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, proxyCheckURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil || (target != proxyCheckURL && target != egressCheckURL) {
+		result.Code = "proxy_failed"
+		return 0, nil
+	}
 	req.Header.Set("User-Agent", "")
 	// One RoundTrip never follows a redirect and carries no cookie jar.
 	start := m.opts.Now()
@@ -156,7 +177,7 @@ func (m *ManagedCoordinator) verifyProxy(ctx context.Context, r *managedRun, res
 	}
 	if revoked.Load() || !owns() {
 		result.Code = "owner_unknown"
-		return
+		return 0, nil
 	}
 	result.ViaProxy = connected.Load()
 	switch {
@@ -167,20 +188,18 @@ func (m *ManagedCoordinator) verifyProxy(ctx context.Context, r *managedRun, res
 	case resp.ContentLength > maxCheckBody:
 		result.Code = "response_limit"
 	default:
-		n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxCheckBody+1))
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxCheckBody+1))
 		switch {
 		case err != nil:
 			result.Code = probeFailure(err, "response_failed")
-		case n > maxCheckBody:
+		case len(body) > maxCheckBody:
 			result.Code = "response_limit"
-		case n != 0 || resp.StatusCode != http.StatusNoContent:
-			result.Code = "unexpected_response"
 		case !owns():
 			result.Code = "owner_unknown"
 		default:
-			// CONNECT proves which local entry handled the request, not
-			// which outbound the core chose. Never claim a node result.
 			result.LatencyMS = m.elapsed(start)
+			return resp.StatusCode, body
 		}
 	}
+	return 0, nil
 }

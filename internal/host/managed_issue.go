@@ -43,6 +43,14 @@ func managedIssue(code string) Issue {
 		p.Hint = "恢复校验失败，已回退到原修订。"
 	case "credentials_missing":
 		p.Hint = "脱敏备份未包含连接信息，请重新导入来源或配置。"
+	case "source_address":
+		p.Hint = "订阅地址或解析结果不符合公网访问要求。"
+	case "source_tls":
+		p.Hint = "订阅服务器证书验证失败。"
+	case "source_redirect":
+		p.Hint = "已阻止订阅重定向，请使用最终 HTTPS 地址。"
+	case "source_status":
+		p.Hint = "订阅服务器未返回成功响应，请检查订阅是否有效。"
 	case "source_timeout", "source_unavailable":
 		p.Hint, p.Retryable = "暂时无法获取来源，已保留原修订，请稍后重试。", true
 	case "source_conflict":
