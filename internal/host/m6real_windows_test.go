@@ -81,8 +81,16 @@ func TestM6Gate(t *testing.T) {
 		t.Fatal("M6 GATE FAIL inspect")
 	}
 	p := tunRequirements(s)
-	t.Logf("M6 GATE elevated=%t protected=%t driver=%t code=%s", s.Elevated, s.Protected, s.DriverReady, p.Code)
-	if (!s.Elevated && p.Code != "tun_permission") || (s.Elevated && p.Code != "tun_driver_missing") {
+	t.Logf("M6 GATE elevated=%t protected=%t driver=%t baseline=%t ownership=%t code=%s",
+		s.Elevated, s.Protected, s.DriverReady, s.Baseline.Valid(), s.OwnershipReady, p.Code)
+	want := "tun_permission"
+	if s.Elevated {
+		want = "tun_driver_missing"
+		if s.DriverReady {
+			want = "tun_unprotected" // standalone probe has no pinned managed inputs
+		}
+	}
+	if s.Protected || s.OwnershipReady || s.Owner != "" || s.Proven != (tun.Objects{}) || p.Code != want || p.Hint == "" {
 		t.Fatal("M6 GATE FAIL result")
 	}
 }

@@ -69,7 +69,13 @@ func managedIssue(code string) Issue {
 	case "tun_permission":
 		p.Hint = "开启 TUN 需要管理员权限，请自行以管理员身份运行受保护的程序。"
 	case "tun_driver_missing":
-		p.Hint = "TUN 驱动或受保护的运行资源缺失或未经验证，无法开启。"
+		p.Hint = "无法确认 TUN 驱动已就绪。"
+	case "tun_unprotected":
+		p.Hint = "无法确认程序、依赖和运行输入受保护。"
+	case "tun_baseline_unknown":
+		p.Hint = "无法确认默认网卡、路由或 DNS 基线。"
+	case "tun_owner_unknown":
+		p.Hint = "无法确认 TUN 网卡、路由和 DNS 的归属。"
 	case "tun_conflict":
 		p.Hint = "默认网卡、隧道、路由、DNS 或监听存在冲突，请核对网络设置。"
 	case "tun_proxy_active":

@@ -18,13 +18,26 @@ func TestResidualIdentity(t *testing.T) {
 		if !o.SubsetOf(proof) || o.Complete() != (mask == 15) {
 			t.Fatal("already removed objects cannot invalidate surviving identities")
 		}
+		s := Snapshot{OwnershipReady: true, Present: o, Proven: o, Owner: "operation"}
+		if s.Proves("operation", proof) != (mask != 0) || s.Proves("other", proof) || s.Proves("operation", Objects{}) {
+			t.Fatal("proof must cover a nonempty subset and the same operation")
+		}
 		for _, id := range ids {
 			old := *id
 			*id = 99
 			if o.SubsetOf(proof) {
 				t.Fatal("replacement matched proof")
 			}
+			s.Proven = o
+			if s.Proves("operation", proof) {
+				t.Fatal("independent evidence disagreed with the observed identity")
+			}
+			s.Present = o
+			if s.Proves("operation", proof) {
+				t.Fatal("changed identity matched durable evidence")
+			}
 			*id = old
+			s.Present = o
 		}
 	}
 }

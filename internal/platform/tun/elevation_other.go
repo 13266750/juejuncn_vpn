@@ -2,4 +2,6 @@
 
 package tun
 
-func elevated() bool { return false }
+import "context"
+
+func (Native) inspect(context.Context, Target) Snapshot { return Snapshot{} }

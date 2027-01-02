@@ -154,7 +154,7 @@ type ManagedCoordinator struct {
 // OpenManaged takes the desktop instance lock and recovers the shared proxy
 // journal first. Once locked, even a damaged catalog leaves a recovery handle.
 func OpenManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOptions) (*ManagedCoordinator, Issue) {
-	return openManaged(dirs, registry, opts, nativeManagedPlatform(dirs.State))
+	return openManaged(dirs, registry, opts, nativeManagedPlatform(dirs, registry))
 }
 
 func openManaged(dirs local.Dirs, registry *corestore.Registry, opts ManagedOptions, platform managedPlatform) (*ManagedCoordinator, Issue) {

@@ -39,7 +39,7 @@ type tunFake struct {
 }
 
 func testTunState() tun.Snapshot {
-	return tun.Snapshot{Elevated: true, Protected: true, DriverReady: true,
+	return tun.Snapshot{Elevated: true, Protected: true, DriverReady: true, OwnershipReady: true,
 		Baseline: tun.Baseline{Uplink: 1, Routes: 2, DNS: 3}}
 }
 
@@ -60,11 +60,12 @@ func (f *tunFake) Inspect(_ context.Context, target tun.Target, gen string) (tun
 
 func (f *tunFake) RemoveOwned(_ context.Context, target tun.Target, expected tun.Snapshot) error {
 	f.removes++
-	if f.failRemove || expected != f.state || target.Operation != expected.Owner ||
-		expected.Owner == "" || f.checkIdle != nil && !f.checkIdle() {
+	if f.failRemove || expected != f.state || !f.state.Proves(target.Operation, testObjects()) ||
+		f.checkIdle != nil && !f.checkIdle() {
 		return errors.New(syntheticMarker)
 	}
 	if !f.noEffect {
+		f.state.Proven = tun.Objects{}
 		f.state.Present, f.state.Owner = tun.Objects{}, ""
 	}
 	return nil
@@ -94,6 +95,7 @@ func (e *tunCore) Start(ctx context.Context, p engine.Plan) engine.Problem {
 		e.view.Capabilities.TUN = p.Kind == engine.SingBox && (!p.TUN || !e.denied)
 		e.mu.Unlock()
 		if p.TUN && !e.noProof && !e.denied {
+			e.network.state.Proven = testObjects()
 			e.network.state.Present, e.network.state.Owner = testObjects(), record.Operation
 		}
 	}
@@ -144,16 +146,19 @@ func TestManagedTunGate(t *testing.T) {
 	}{
 		{"not elevated", "tun_permission", func(h *tunHarness) { h.net.state.Elevated = false }},
 		{"driver", "tun_driver_missing", func(h *tunHarness) { h.net.state.DriverReady = false }},
-		{"resources", "tun_driver_missing", func(h *tunHarness) { h.net.state.Protected = false }},
+		{"replaceable inputs", "tun_unprotected", func(h *tunHarness) { h.net.state.Protected = false }},
 		{"unapproved", "tun_unverified", func(h *tunHarness) { h.versions.approved = false }},
 		{"version", "tun_unverified", func(h *tunHarness) { h.reg[engine.SingBox] = "1.14.12" }},
-		{"uplink", "tun_conflict", func(h *tunHarness) { h.net.state.Baseline.Uplink = 0 }},
+		{"uplink", "tun_baseline_unknown", func(h *tunHarness) { h.net.state.Baseline.Uplink = 0 }},
+		{"routes unavailable", "tun_baseline_unknown", func(h *tunHarness) { h.net.state.Baseline.Routes = 0 }},
+		{"DNS unavailable", "tun_baseline_unknown", func(h *tunHarness) { h.net.state.Baseline.DNS = 0 }},
+		{"no ownership source", "tun_owner_unknown", func(h *tunHarness) { h.net.state.OwnershipReady = false }},
 		{"occupied", "tun_conflict", func(h *tunHarness) { h.net.state.Present.Interface = 1 }},
 		{"other tunnel", "tun_conflict", func(h *tunHarness) { h.net.state.OtherTun = true }},
 		{"route", "tun_conflict", func(h *tunHarness) { h.net.state.RouteConflict = true }},
 		{"DNS", "tun_conflict", func(h *tunHarness) { h.net.state.DNSConflict = true }},
 		{"external listener", "tun_conflict", func(h *tunHarness) { h.net.state.UnsafeListener = true }},
-		{"read error", "tun_conflict", func(h *tunHarness) { h.net.failRead = true }},
+		{"read error", "tun_baseline_unknown", func(h *tunHarness) { h.net.failRead = true }},
 		{"owner", "listener_replaced", func(h *tunHarness) { h.core.verify = func(string, engine.Listener) bool { return false } }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,6 +168,9 @@ func TestManagedTunGate(t *testing.T) {
 			tc.change(h)
 			status, p := h.InspectTun(t.Context(), c)
 			assertManaged(t, p, tc.code)
+			if status.Warning.Code != tc.code || status.Warning.Hint == "" {
+				t.Fatal("missing safe gate reason")
+			}
 			checkManagedSafe(t, status)
 			_, p = h.PreviewTun(t.Context(), c, true)
 			assertManaged(t, p, tc.code)
@@ -262,7 +270,7 @@ func TestManagedTunRoundTrip(t *testing.T) {
 }
 
 func TestManagedTunRollback(t *testing.T) {
-	for _, tc := range []struct{ name, code string }{{"launch", "launch_failed"}, {"proof", "tun_conflict"}, {"approval", "tun_unverified"}, {"commit", "storage_unavailable"}} {
+	for _, tc := range []struct{ name, code string }{{"launch", "launch_failed"}, {"proof", "tun_owner_unknown"}, {"approval", "tun_unverified"}, {"commit", "storage_unavailable"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTunHarness(t)
 			h.start()

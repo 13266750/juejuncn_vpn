@@ -97,8 +97,10 @@ func (m *ManagedCoordinator) verifyTun(j *managedJob, plan *managedTunPlan) Issu
 		return p
 	}
 	net, err := m.platform.tun.Inspect(j.ctx, plan.target, v.Generation)
-	if err != nil || r.target() != plan.target || net.Baseline != r.Baseline ||
-		net.Owner != r.Operation || !net.Present.Complete() {
+	if err != nil || !net.Proves(r.Operation, net.Present) {
+		return managedIssue("tun_owner_unknown")
+	}
+	if r.target() != plan.target || net.Baseline != r.Baseline {
 		return managedIssue("tun_conflict")
 	}
 	r.Owned = net.Present
@@ -151,12 +153,11 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 	ctx := context.Background()
 	adapter := m.platform.tun
 	v, err := adapter.Inspect(ctx, r.target(), "")
-	if err != nil || v.Baseline != r.Baseline || v.Conflict() {
+	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() {
 		return m.tunPending()
 	}
 	if v.Present != (tun.Objects{}) {
-		if !v.Elevated || !v.Protected || v.Owner != r.Operation || !r.Owned.Complete() ||
-			!v.Present.SubsetOf(r.Owned) {
+		if !v.Elevated || !v.Protected || !v.Proves(r.Operation, r.Owned) {
 			return m.tunPending()
 		}
 		if _, current, p := m.readTun(); p.Code != "" || current == nil || !os.SameFile(fi, current) ||
@@ -165,7 +166,8 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 		}
 		v, err = adapter.Inspect(ctx, r.target(), "")
 	}
-	if err != nil || v.Baseline != r.Baseline || v.Conflict() || v.Present != (tun.Objects{}) || v.Owner != "" {
+	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() ||
+		v.Present != (tun.Objects{}) || v.Proven != (tun.Objects{}) || v.Owner != "" {
 		return m.tunPending()
 	}
 	if _, _, p = m.readTun(); p.Code != "" {

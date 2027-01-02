@@ -39,6 +39,11 @@ func (o Objects) SubsetOf(p Objects) bool {
 type Snapshot struct {
 	Baseline Baseline
 	Present  Objects
+	// OwnershipReady requires an independent source linking changes to a
+	// supervised generation. Proven contains only identities it attests to.
+	// Enumerating the interface, routes and DNS cannot supply such a link.
+	OwnershipReady bool
+	Proven         Objects
 	// Only set after independent ownership proof for ALL present objects.
 	// A matching interface name alone is never evidence.
 	Owner                                                string
@@ -50,6 +55,14 @@ func (s Snapshot) Conflict() bool {
 	return s.OtherTun || s.RouteConflict || s.DNSConflict || s.UnsafeListener
 }
 
+// Proves checks each surviving object against both the recorded identity
+// and fresh independent evidence. A matching operation alone is insufficient.
+func (s Snapshot) Proves(operation string, recorded Objects) bool {
+	return s.OwnershipReady && operation != "" && s.Owner == operation &&
+		recorded.Complete() && s.Present != (Objects{}) &&
+		s.Present == s.Proven && s.Present.SubsetOf(recorded)
+}
+
 type Adapter interface {
 	// Inspect is read only. When generation is supplied, also verify that
 	// the supervised process created the changes before returning Owner.
@@ -59,12 +72,21 @@ type Adapter interface {
 	RemoveOwned(ctx context.Context, target Target, expected Snapshot) error
 }
 
-// Native deliberately has no approved driver/provenance implementation yet.
-// Even adding a release approval cannot enable an unverified privileged path.
-type Native struct{}
+// Native accepts only host-resolved inputs. CheckCore visits the pinned
+// program and its dependencies. Missing inputs can never pass protection.
+type Native struct {
+	ManagedRoot string
+	CheckCore   func(context.Context, func(string) bool) bool
+}
 
-func (Native) Inspect(context.Context, Target, string) (Snapshot, error) {
-	return Snapshot{Elevated: elevated()}, nil
+func (n Native) Inspect(ctx context.Context, target Target, _ string) (Snapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	s := n.inspect(ctx, target)
+	// There is no native generation-to-object witness. Neither the caller's
+	// generation nor a matching alias can confer ownership or authorize writes.
+	return s, ctx.Err()
 }
 
 func (Native) RemoveOwned(context.Context, Target, Snapshot) error {

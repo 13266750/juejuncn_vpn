@@ -14,6 +14,9 @@ import (
 )
 
 func TestTunApprovalScope(t *testing.T) {
+	if len(approvedVersions()) != 0 {
+		t.Fatal("production release table must remain empty")
+	}
 	d := "sha256:" + strings.Repeat("1", 64)
 	for _, k := range []Kind{SingBox, Xray} {
 		r := Registry{approvals: approvedVersions()}

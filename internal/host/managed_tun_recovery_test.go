@@ -21,6 +21,11 @@ func TestManagedTunResidualBarrier(t *testing.T) {
 		writes int
 	}{
 		{"unowned", func(f *tunFake) { f.state.Owner = "" }, 0},
+		{"lost witness", func(f *tunFake) { f.state.OwnershipReady = false }, 0},
+		{"unproven interface", func(f *tunFake) { f.state.Proven.Interface = 0 }, 0},
+		{"unproven IPv4", func(f *tunFake) { f.state.Proven.IPv4 = 0 }, 0},
+		{"unproven IPv6", func(f *tunFake) { f.state.Proven.IPv6 = 0 }, 0},
+		{"unproven DNS", func(f *tunFake) { f.state.Proven.DNS = 0 }, 0},
 		{"replaced", func(f *tunFake) { f.state.Present.Interface++ }, 0},
 		{"changed DNS", func(f *tunFake) { f.state.Baseline.DNS++ }, 0},
 		{"changed route", func(f *tunFake) { f.state.Present.IPv6++ }, 0},
@@ -61,6 +66,7 @@ func TestManagedTunResidualBarrier(t *testing.T) {
 			}
 			h.net.state = before
 			h.net.state.Present.IPv6 = 0 // one object has already disappeared
+			h.net.state.Proven.IPv6 = 0
 			h.net.failRemove, h.net.noEffect = false, false
 			assertManaged(t, h.CleanupTun(t.Context(), h.current()), "")
 			if h.Snapshot().Recovery.Code != "" || h.net.state.Present != (tun.Objects{}) || len(h.core.starts) != 2 {
@@ -87,7 +93,7 @@ func TestManagedTunUncommittedResidual(t *testing.T) {
 	}
 	p := h.toggle(true)
 	assertManaged(t, p, "tun_cleanup_pending")
-	if p.Cause != "tun_conflict" || !h.core.Idle() || h.net.removes != 0 || len(h.core.starts) != 2 {
+	if p.Cause != "tun_owner_unknown" || !h.core.Idle() || h.net.removes != 0 || len(h.core.starts) != 2 {
 		t.Fatal("unproven activation was deleted or relaunched")
 	}
 	h.net.state.Present = tun.Objects{}
@@ -140,7 +146,7 @@ func TestManagedTunLostJournal(t *testing.T) {
 }
 
 func TestManagedTunStartup(t *testing.T) {
-	for _, mode := range []string{"owned", "no proof", "already gone", "foreign", "malformed"} {
+	for _, mode := range []string{"owned", "no proof", "already gone", "unknown absence", "foreign", "malformed"} {
 		t.Run(mode, func(t *testing.T) {
 			app := filepath.Join(t.TempDir(), "app")
 			dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "data")}
@@ -150,10 +156,13 @@ func TestManagedTunStartup(t *testing.T) {
 			f := &tunFake{state: testTunState()}
 			r := tunRecord{Schema: 1, Operation: catalog.NewID(), Baseline: f.state.Baseline, Owned: testObjects()}
 			f.state.Present, f.state.Owner = r.Owned, r.Operation
+			f.state.Proven = r.Owned
 			switch mode {
 			case "no proof":
 				r.Owned = tun.Objects{}
-			case "already gone":
+			case "already gone", "unknown absence":
+				f.state.OwnershipReady = mode == "already gone"
+				f.state.Proven = tun.Objects{}
 				f.state.Present, f.state.Owner = tun.Objects{}, ""
 			case "foreign":
 				f.state.Owner = catalog.NewID()
@@ -189,6 +198,8 @@ func TestManagedTunStartup(t *testing.T) {
 					t.Fatal("repair fixture")
 				}
 				// Simulate external reconciliation. No force-delete path.
+				f.state.OwnershipReady = true
+				f.state.Proven = tun.Objects{}
 				f.state.Present, f.state.Owner = tun.Objects{}, ""
 				assertManaged(t, m.CleanupTun(t.Context(), m.Snapshot().ManagedCursor), "")
 			}
@@ -225,6 +236,7 @@ func TestManagedTunAutonomousExit(t *testing.T) {
 			if h.net.removes != 0 || h.Snapshot().Recovery.Code != "tun_cleanup_pending" {
 				t.Fatal("removed unknown object")
 			}
+			h.net.state.Proven = tun.Objects{}
 			h.net.state.Present = tun.Objects{}
 			assertManaged(t, h.CleanupTun(t.Context(), h.current()), "")
 		} else if h.net.removes != 1 || h.Snapshot().Recovery.Code != "" {

@@ -49,10 +49,16 @@ func tunRequirements(s tun.Snapshot) Issue {
 	switch {
 	case !s.Elevated:
 		return managedIssue("tun_permission")
-	case !s.DriverReady || !s.Protected:
+	case !s.DriverReady:
 		return managedIssue("tun_driver_missing")
-	case !s.Baseline.Valid() || s.Conflict():
+	case !s.Protected:
+		return managedIssue("tun_unprotected")
+	case !s.Baseline.Valid():
+		return managedIssue("tun_baseline_unknown")
+	case s.Conflict():
 		return managedIssue("tun_conflict")
+	case !s.OwnershipReady:
+		return managedIssue("tun_owner_unknown")
 	}
 	return Issue{}
 }
@@ -81,10 +87,13 @@ func (m *ManagedCoordinator) tunPlatform(ctx context.Context, target tun.Target,
 	}
 	s, err := m.platform.tun.Inspect(ctx, target, "")
 	if err != nil {
-		return s, proxy, managedIssue("tun_conflict")
+		if ctx.Err() != nil {
+			return s, proxy, managedIssue("canceled")
+		}
+		return s, proxy, managedIssue("tun_baseline_unknown")
 	}
 	if enable {
-		if p = tunRequirements(s); p.Code == "" && (s.Present != (tun.Objects{}) || s.Owner != "") {
+		if p = tunRequirements(s); p.Code == "" && (s.Present != (tun.Objects{}) || s.Proven != (tun.Objects{}) || s.Owner != "") {
 			p = managedIssue("tun_conflict")
 		}
 	}
@@ -159,8 +168,10 @@ func (m *ManagedCoordinator) inspectTun(j *managedJob, enable bool, op string, r
 	// to the post-exit comparison. Never remove an active interface here.
 	if !enable && !refresh && p.Code == "" {
 		v, r := plan.network, m.tunExpected
-		if v.Owner != r.Operation || v.Baseline != r.Baseline || v.Present != r.Owned || v.Conflict() {
+		if v.Baseline != r.Baseline || v.Present != r.Owned || v.Conflict() {
 			p = managedIssue("tun_conflict")
+		} else if !v.Proves(r.Operation, r.Owned) {
+			p = managedIssue("tun_owner_unknown")
 		}
 	}
 	return plan, p

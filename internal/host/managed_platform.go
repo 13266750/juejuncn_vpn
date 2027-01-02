@@ -3,8 +3,11 @@ package host
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
+	"github.com/13266750/juejuncn_vpn/internal/corestore"
 	"github.com/13266750/juejuncn_vpn/internal/engine"
+	"github.com/13266750/juejuncn_vpn/internal/local"
 	"github.com/13266750/juejuncn_vpn/internal/platform/autostart"
 	"github.com/13266750/juejuncn_vpn/internal/platform/sysproxy"
 	"github.com/13266750/juejuncn_vpn/internal/platform/tun"
@@ -54,8 +57,28 @@ type managedPlatform struct {
 	tun   tun.Adapter
 }
 
-func nativeManagedPlatform(state string) managedPlatform {
-	return managedPlatform{proxy: nativeProxy{sysproxy.New(state)}, login: autostart.New(), tun: tun.Native{}}
+func nativeManagedPlatform(dirs local.Dirs, registry *corestore.Registry) managedPlatform {
+	native := tun.Native{ManagedRoot: filepath.Join(filepath.Dir(dirs.Data), "managed", "v1")}
+	native.CheckCore = func(ctx context.Context, check func(string) bool) bool {
+		if registry == nil {
+			return false
+		}
+		s, i := registry.Installed(ctx, corestore.SingBox)
+		if i.Code != "" || s.Selected == "" {
+			return false
+		}
+		program, i := registry.Active(ctx, corestore.SingBox, s.Selected)
+		if i.Code != "" || !program.Capabilities().TUN {
+			return false
+		}
+		lease, i := program.Pin(ctx)
+		if i.Code != "" {
+			return false
+		}
+		defer lease.Close()
+		return lease.CheckFiles(check)
+	}
+	return managedPlatform{proxy: nativeProxy{sysproxy.New(dirs.State)}, login: autostart.New(), tun: native}
 }
 
 func (m nativeProxy) previewChecked(t sysproxy.Target) (sysproxy.State, checkedTakeover, sysproxy.Issue) {

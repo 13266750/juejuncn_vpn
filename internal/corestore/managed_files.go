@@ -119,6 +119,20 @@ type Lease struct {
 	entry managedRecord
 }
 
+// CheckFiles lets the host check additional platform protections on every
+// pinned file, including dependencies, while the verified lease is held.
+func (l *Lease) CheckFiles(check func(string) bool) bool {
+	if l.root == nil || len(l.files) == 0 {
+		return false
+	}
+	for _, f := range l.files {
+		if !check(f.Name()) {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *Lease) Close() {
 	for _, f := range l.files {
 		f.Close()
