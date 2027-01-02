@@ -22,6 +22,7 @@ func TestManagedTunResidualBarrier(t *testing.T) {
 	}{
 		{"unowned", func(f *tunFake) { f.state.Owner = "" }, 0},
 		{"lost witness", func(f *tunFake) { f.state.OwnershipReady = false }, 0},
+		{"traffic after stop", func(f *tunFake) { f.state.Traffic = f.traffic }, 0},
 		{"unproven interface", func(f *tunFake) { f.state.Proven.Interface = 0 }, 0},
 		{"unproven IPv4", func(f *tunFake) { f.state.Proven.IPv4 = 0 }, 0},
 		{"unproven IPv6", func(f *tunFake) { f.state.Proven.IPv6 = 0 }, 0},
@@ -79,6 +80,54 @@ func TestManagedTunResidualBarrier(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestManagedTunTrafficProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*tun.TrafficProof)
+	}{
+		{"no packets", func(p *tun.TrafficProof) { *p = tun.TrafficProof{} }},
+		{"missing IPv4", func(p *tun.TrafficProof) { p.IPv4 = false }},
+		{"missing IPv6", func(p *tun.TrafficProof) { p.IPv6 = false }},
+		{"previous process", func(p *tun.TrafficProof) { p.Generation = "previous" }},
+		{"different interface", func(p *tun.TrafficProof) { p.Objects.Interface++ }},
+		{"different route set", func(p *tun.TrafficProof) { p.Objects.IPv6++ }},
+		{"different DNS", func(p *tun.TrafficProof) { p.Objects.DNS++ }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTunHarness(t)
+			h.start()
+			h.net.changeTraffic = tc.change
+			assertManaged(t, h.toggle(true), "tun_unverified")
+			s := h.Snapshot()
+			if !s.RolledBack || s.Mode != render.Manual || s.Recovery.Code != "" ||
+				h.net.removes != 1 || h.net.state.Present != (tun.Objects{}) || len(h.core.starts) != 3 {
+				t.Fatal("data path failure must clean verified objects before one manual rollback")
+			}
+		})
+	}
+}
+
+func TestManagedTunTrafficFailureKeepsUnknownResidual(t *testing.T) {
+	h := newTunHarness(t)
+	h.start()
+	h.net.changeTraffic = func(p *tun.TrafficProof) {
+		p.IPv6 = false
+		// The next read, after the process exits, sees a replacement.
+		h.net.state.Present.DNS++
+	}
+	p := h.toggle(true)
+	assertManaged(t, p, "tun_cleanup_pending")
+	if p.Cause != "tun_unverified" || h.net.removes != 0 || !h.core.Idle() || len(h.core.starts) != 2 {
+		t.Fatal("traffic failure authorized a foreign deletion or restart")
+	}
+	r, fi, err := readManagedRecord[tunRecord](h.tunDir, tunJournal)
+	if err != nil || fi == nil || r.Owned != testObjects() {
+		t.Fatal("lost original object identities")
+	}
+	h.net.state.Present = r.Owned
+	assertManaged(t, h.CleanupTun(t.Context(), h.current()), "")
 }
 
 func TestManagedTunUncommittedResidual(t *testing.T) {

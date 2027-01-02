@@ -49,7 +49,7 @@ func tunRequirements(s tun.Snapshot) Issue {
 	switch {
 	case !s.Elevated:
 		return managedIssue("tun_permission")
-	case !s.DriverReady:
+	case s.Driver != tun.DriverRunning:
 		return managedIssue("tun_driver_missing")
 	case !s.Protected:
 		return managedIssue("tun_unprotected")
@@ -93,7 +93,7 @@ func (m *ManagedCoordinator) tunPlatform(ctx context.Context, target tun.Target,
 		return s, proxy, managedIssue("tun_baseline_unknown")
 	}
 	if enable {
-		if p = tunRequirements(s); p.Code == "" && (s.Present != (tun.Objects{}) || s.Proven != (tun.Objects{}) || s.Owner != "") {
+		if p = tunRequirements(s); p.Code == "" && (s.Present != (tun.Objects{}) || s.Proven != (tun.Objects{}) || s.Owner != "" || s.Traffic != (tun.TrafficProof{})) {
 			p = managedIssue("tun_conflict")
 		}
 	}
@@ -200,7 +200,7 @@ func (m *ManagedCoordinator) InspectTun(ctx context.Context, cursor ManagedCurso
 	plan, p := m.inspectTun(j, !out.Enabled, j.id, false)
 	out.Approved = render.SupportsTun(plan.version) && plan.version.Number == out.Version && plan.running.TUN
 	out.Elevated = plan.network.Elevated
-	out.ResourcesReady = plan.network.Protected && plan.network.DriverReady
+	out.ResourcesReady = plan.network.Protected && plan.network.Driver == tun.DriverRunning
 	out.Available, out.Warning = p.Code == "", p
 	out.Pending = out.Pending || p.Code == "tun_cleanup_pending"
 	return out, p

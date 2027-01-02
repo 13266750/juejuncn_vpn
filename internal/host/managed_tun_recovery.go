@@ -116,7 +116,15 @@ func (m *ManagedCoordinator) verifyTun(j *managedJob, plan *managedTunPlan) Issu
 	if i.Code != "" || proxy != plan.proxy {
 		return managedIssue("preview_expired")
 	}
-	return tunRequirements(net)
+	if p = tunRequirements(net); p.Code != "" {
+		return p
+	}
+	// Keep the independently verified object record for rollback even if
+	// the data path is missing, one-sided, or from another generation.
+	if !net.Traffic.Valid(v.Generation, r.Owned) {
+		return managedIssue("tun_unverified")
+	}
+	return Issue{}
 }
 
 // Startup and explicit repair may inspect a predecessor. Routine stops and
@@ -153,7 +161,9 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 	ctx := context.Background()
 	adapter := m.platform.tun
 	v, err := adapter.Inspect(ctx, r.target(), "")
-	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() {
+	// A live traffic attestation after stop contradicts the idle check.
+	// Do not touch an interface until the platform can reconcile it.
+	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() || v.Traffic != (tun.TrafficProof{}) {
 		return m.tunPending()
 	}
 	if v.Present != (tun.Objects{}) {
@@ -167,7 +177,7 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 		v, err = adapter.Inspect(ctx, r.target(), "")
 	}
 	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() ||
-		v.Present != (tun.Objects{}) || v.Proven != (tun.Objects{}) || v.Owner != "" {
+		v.Present != (tun.Objects{}) || v.Proven != (tun.Objects{}) || v.Owner != "" || v.Traffic != (tun.TrafficProof{}) {
 		return m.tunPending()
 	}
 	if _, _, p = m.readTun(); p.Code != "" {

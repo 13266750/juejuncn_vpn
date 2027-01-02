@@ -46,7 +46,7 @@ func readNetwork(target Target) (Snapshot, bool) {
 		return Snapshot{}, false
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
-	return networkSnapshot(target, first, table.Rows())
+	return networkSnapshot(target, first, table.Rows(), windows.GetBestInterfaceEx)
 }
 
 func routeAddress(raw *windows.RawSockaddrInet) (netip.Addr, uint32) {
@@ -61,9 +61,12 @@ func routeAddress(raw *windows.RawSockaddrInet) (netip.Addr, uint32) {
 	}
 }
 
-func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []windows.MibIpForwardRow2) (Snapshot, bool) {
+type bestInterface func(windows.Sockaddr, *uint32) error
+
+func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []windows.MibIpForwardRow2, best bestInterface) (Snapshot, bool) {
 	var s Snapshot
 	var routes, dns []string
+	var candidate *windows.IpAdapterAddresses
 	adapters := make(map[uint64]*windows.IpAdapterAddresses)
 	for a := first; a != nil; a = a.Next {
 		if a.Luid == 0 || a.AdapterName == nil || adapters[a.Luid] != nil {
@@ -72,8 +75,17 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 		adapters[a.Luid] = a
 		alias := windows.UTF16PtrToString(a.FriendlyName)
 		description := strings.ToLower(windows.UTF16PtrToString(a.Description))
-		if target.Name != "" && strings.EqualFold(target.Name, alias) ||
-			strings.Contains(description, "wintun") || a.OperStatus == windows.IfOperStatusUp &&
+		if target.Name != "" && strings.EqualFold(target.Name, alias) {
+			if candidate != nil {
+				return Snapshot{}, false
+			}
+			candidate = a
+			s.OtherTun = true
+			s.Observed.Candidate = true
+			s.Observed.Up = a.OperStatus == windows.IfOperStatusUp
+			s.Observed.DNS = a.FirstDnsServerAddress != nil
+		}
+		if strings.Contains(description, "wintun") || a.OperStatus == windows.IfOperStatusUp &&
 			(a.IfType == windows.IF_TYPE_TUNNEL || a.IfType == windows.IF_TYPE_PPP) {
 			s.OtherTun = true
 		}
@@ -116,6 +128,13 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 		if index != r.InterfaceIndex {
 			return Snapshot{}, false
 		}
+		if a == candidate {
+			if dest.Is4() {
+				s.Observed.Route4 = true
+			} else {
+				s.Observed.Route6 = true
+			}
+		}
 		// Age and remaining lifetimes count down without a route change.
 		routes = append(routes, fmt.Sprintf("%d %d %d %s%%%d/%d %s%%%d %d %d %d %d %d %d %d %d",
 			r.InterfaceLuid, index, metric, dest, zone, bits, hop, scope, r.Metric, r.Protocol,
@@ -131,6 +150,16 @@ func networkSnapshot(target Target, first *windows.IpAdapterAddresses, rows []wi
 	if uplink == nil || uplink.OperStatus != windows.IfOperStatusUp || uplink.FirstDnsServerAddress == nil ||
 		(uplink.IfType != windows.IF_TYPE_ETHERNET_CSMACD && uplink.IfType != windows.IF_TYPE_IEEE80211) {
 		return Snapshot{}, false
+	}
+	s.Observed.Default4, s.Observed.Default6 = defaults[windows.AF_INET], defaults[windows.AF_INET6]
+	if candidate != nil && s.Observed.Up {
+		// Ask the routing table about documentation destinations without
+		// opening a socket or sending a packet. Never populate Traffic here.
+		var i4, i6 uint32
+		s.Observed.Chosen4 = s.Observed.Route4 &&
+			best(&windows.SockaddrInet4{Addr: [4]byte{192, 0, 2, 1}}, &i4) == nil && i4 == candidate.IfIndex
+		s.Observed.Chosen6 = s.Observed.Route6 &&
+			best(&windows.SockaddrInet6{Addr: [16]byte{0x20, 1, 0x0d, 0xb8, 15: 1}}, &i6) == nil && i6 == candidate.Ipv6IfIndex
 	}
 	id := fmt.Sprintf("%d %d %d %q %v %d %d", uplink.Luid, uplink.IfIndex, uplink.Ipv6IfIndex,
 		windows.BytePtrToString(uplink.AdapterName), uplink.NetworkGuid, uplink.IfType, uplink.Mtu)

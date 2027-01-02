@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 func TestProtectedEvidence(t *testing.T) {
@@ -65,6 +66,43 @@ func TestDriverImageEvidence(t *testing.T) {
 	}
 }
 
+func TestDriverState(t *testing.T) {
+	const root = `C:\Windows`
+	const image = `\SystemRoot\System32\drivers\wintun.sys`
+	const kernel = windows.SERVICE_KERNEL_DRIVER
+	const running = windows.SERVICE_RUNNING
+	for _, tc := range []struct {
+		kind, state, configKind uint32
+		path                    string
+		queryErr                error
+		protected               bool
+		want                    DriverState
+	}{
+		{kernel, running, kernel, image, nil, true, DriverRunning},
+		{kernel, windows.SERVICE_STOPPED, kernel, image, nil, true, DriverInactive},
+		{kernel, windows.SERVICE_START_PENDING, kernel, image, nil, true, DriverInactive},
+		{0, running, kernel, image, nil, true, DriverWrongType},
+		{kernel, running, 0, image, nil, true, DriverWrongType},
+		{kernel, running, kernel, image, windows.ERROR_ACCESS_DENIED, true, DriverUnknown},
+		{kernel, running, kernel, "", nil, true, DriverUntrusted},
+		{kernel, running, kernel, image, nil, false, DriverUntrusted},
+	} {
+		status := windows.SERVICE_STATUS{ServiceType: tc.kind, CurrentState: tc.state}
+		query := func() (mgr.Config, error) {
+			if tc.kind != kernel || tc.state != running {
+				t.Fatal("queried configuration of an inactive or unrelated service")
+			}
+			return mgr.Config{ServiceType: tc.configKind, BinaryPathName: tc.path}, tc.queryErr
+		}
+		check := func(p string, dir bool) bool {
+			return tc.protected && p == `C:\Windows\System32\drivers\wintun.sys` && !dir
+		}
+		if got := driverEvidence(status, query, root, check); got != tc.want {
+			t.Errorf("driver state %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestNetworkEvidence(t *testing.T) {
 	// All rows and resolver addresses are synthetic. Never invoke the OS
 	// enumerators or the real service manager in this test.
@@ -86,13 +124,45 @@ func TestNetworkEvidence(t *testing.T) {
 			NextHop: ip, DestinationPrefix: windows.IpAddressPrefix{Prefix: ip}}
 	}
 	v4, v6 := row(windows.AF_INET, 4), row(windows.AF_INET6, 5)
+	best := func(dst windows.Sockaddr, index *uint32) error {
+		switch dst.(type) {
+		case *windows.SockaddrInet4:
+			*index = a.IfIndex
+		case *windows.SockaddrInet6:
+			*index = a.Ipv6IfIndex
+		default:
+			t.Fatal("unexpected address family")
+		}
+		return nil
+	}
 	observe := func(rows ...windows.MibIpForwardRow2) Snapshot {
-		s, _ := networkSnapshot(Target{Name: "TEST-INTERFACE"}, a, rows)
+		s, _ := networkSnapshot(Target{Name: "TEST-INTERFACE"}, a, rows, best)
 		return s
 	}
 	base := observe(v4, v6)
-	if !base.Baseline.Valid() || !base.OtherTun || base.OwnershipReady || base.Owner != "" || base.Proven != (Objects{}) {
-		t.Fatal("alias must only identify a conflict")
+	both := Observation{Default4: true, Default6: true, Candidate: true, Up: true, DNS: true,
+		Route4: true, Route6: true, Chosen4: true, Chosen6: true}
+	if !base.Baseline.Valid() || !base.OtherTun || base.Observed != both || base.OwnershipReady || base.Owner != "" ||
+		base.Present != (Objects{}) || base.Proven != (Objects{}) || base.Traffic != (TrafficProof{}) {
+		t.Fatal("matching both route lookups must never attest to ownership or traffic")
+	}
+	if o := observe(v4).Observed; !o.Chosen4 || o.Default6 || o.Route6 || o.Chosen6 {
+		t.Fatal("missing IPv6 evidence was inferred")
+	}
+	miss, _ := networkSnapshot(Target{Name: "other"}, a, []windows.MibIpForwardRow2{v4, v6}, nil)
+	if miss.OtherTun || miss.Observed != (Observation{Default4: true, Default6: true}) {
+		t.Fatal("unrelated interface counted as a candidate")
+	}
+	changed, _ := networkSnapshot(Target{Name: "test-interface"}, a, []windows.MibIpForwardRow2{v4, v6},
+		func(dst windows.Sockaddr, index *uint32) error {
+			*index = a.IfIndex
+			if _, ok := dst.(*windows.SockaddrInet4); ok {
+				return windows.ERROR_NOT_FOUND
+			}
+			return nil
+		})
+	if changed.Observed.Chosen4 || changed.Observed.Chosen6 || changed.Baseline != base.Baseline {
+		t.Fatal("failed lookup or wrong family index counted as selected")
 	}
 	v4.Age++
 	v4.ValidLifetime--

@@ -5,24 +5,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 func (n Native) inspect(ctx context.Context, target Target) Snapshot {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return Snapshot{}
 	}
-	s := Snapshot{Elevated: true}
-	s.DriverReady = driverReady()
+	s := Snapshot{Elevated: true, Driver: inspectDriver()}
 	exe, err := os.Executable()
 	s.Protected = err == nil && n.protected(ctx, exe, protectedPath)
 	// Collect the network independently, even when an earlier check failed.
 	// Discard an incoherent read instead of accepting a partial baseline.
 	if a, ok := readNetwork(target); ok && ctx.Err() == nil {
 		if b, ok := readNetwork(target); ok && a == b {
-			s.Baseline, s.OtherTun = a.Baseline, a.OtherTun
+			s.Baseline, s.OtherTun, s.Observed = a.Baseline, a.OtherTun, a.Observed
 		}
 	}
 	return s
@@ -30,36 +29,52 @@ func (n Native) inspect(ctx context.Context, target Target) Snapshot {
 
 // Query the existing driver only. A DLL on the search path, a stopped
 // service or a device with the right display name does not suffice.
-func driverReady() bool {
+func inspectDriver() DriverState {
 	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return false
+		return DriverUnknown
 	}
 	defer windows.CloseServiceHandle(manager)
 	name, _ := windows.UTF16PtrFromString("Wintun")
 	service, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS|windows.SERVICE_QUERY_CONFIG)
+	if err == windows.ERROR_SERVICE_DOES_NOT_EXIST {
+		return DriverAbsent
+	}
 	if err != nil {
-		return false
+		return DriverUnknown
 	}
 	defer windows.CloseServiceHandle(service)
 	var status windows.SERVICE_STATUS
-	if windows.QueryServiceStatus(service, &status) != nil ||
-		status.ServiceType != windows.SERVICE_KERNEL_DRIVER || status.CurrentState != windows.SERVICE_RUNNING {
-		return false
-	}
-	var buf [8192]byte
-	config := (*windows.QUERY_SERVICE_CONFIG)(unsafe.Pointer(&buf[0]))
-	var needed uint32
-	if windows.QueryServiceConfig(service, config, uint32(len(buf)), &needed) != nil ||
-		config.ServiceType != windows.SERVICE_KERNEL_DRIVER || config.BinaryPathName == nil {
-		return false
+	if windows.QueryServiceStatus(service, &status) != nil {
+		return DriverUnknown
 	}
 	root, err := windows.GetSystemWindowsDirectory()
 	if err != nil {
-		return false
+		return DriverUnknown
 	}
-	path := driverPath(root, windows.UTF16PtrToString(config.BinaryPathName))
-	return path != "" && protectedPath(path, false)
+	existing := mgr.Service{Handle: service}
+	return driverEvidence(status, existing.Config, root, protectedPath)
+}
+
+func driverEvidence(status windows.SERVICE_STATUS, query func() (mgr.Config, error), root string, check func(string, bool) bool) DriverState {
+	if status.ServiceType != windows.SERVICE_KERNEL_DRIVER {
+		return DriverWrongType
+	}
+	if status.CurrentState != windows.SERVICE_RUNNING {
+		return DriverInactive
+	}
+	config, err := query()
+	if err != nil {
+		return DriverUnknown
+	}
+	if config.ServiceType != windows.SERVICE_KERNEL_DRIVER {
+		return DriverWrongType
+	}
+	path := driverPath(root, config.BinaryPathName)
+	if path == "" || !check(path, false) {
+		return DriverUntrusted
+	}
+	return DriverRunning
 }
 
 func driverPath(root, path string) string {

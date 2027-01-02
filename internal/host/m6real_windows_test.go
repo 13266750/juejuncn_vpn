@@ -76,21 +76,26 @@ func m6Check(t *testing.T, stage string, issue Issue) {
 
 func TestM6Gate(t *testing.T) {
 	m6Guard(t)
-	s, err := (tun.Native{}).Inspect(t.Context(), tun.Target{}, "")
+	op := catalog.NewID()
+	s, err := (tun.Native{}).Inspect(t.Context(), tun.Target{Operation: op, Name: render.TunName(op)}, "")
 	if err != nil {
 		t.Fatal("M6 GATE FAIL inspect")
 	}
 	p := tunRequirements(s)
-	t.Logf("M6 GATE elevated=%t protected=%t driver=%t baseline=%t ownership=%t code=%s",
-		s.Elevated, s.Protected, s.DriverReady, s.Baseline.Valid(), s.OwnershipReady, p.Code)
+	t.Logf("M6 GATE elevated=%t protected=%t driver=%q baseline=%t ownership=%t code=%s",
+		s.Elevated, s.Protected, s.Driver, s.Baseline.Valid(), s.OwnershipReady, p.Code)
+	if s.Baseline.Valid() {
+		t.Logf("M6 observed=%+v", s.Observed)
+	}
 	want := "tun_permission"
 	if s.Elevated {
 		want = "tun_driver_missing"
-		if s.DriverReady {
+		if s.Driver == tun.DriverRunning {
 			want = "tun_unprotected" // standalone probe has no pinned managed inputs
 		}
 	}
-	if s.Protected || s.OwnershipReady || s.Owner != "" || s.Proven != (tun.Objects{}) || p.Code != want || p.Hint == "" {
+	if s.Elevated != (s.Driver != "") || s.Protected || s.OwnershipReady || s.Owner != "" ||
+		s.Proven != (tun.Objects{}) || s.Traffic != (tun.TrafficProof{}) || p.Code != want || p.Hint == "" {
 		t.Fatal("M6 GATE FAIL result")
 	}
 }

@@ -32,6 +32,8 @@ func (r *tunRegistry) Installed(ctx context.Context, k engine.Kind) (corestore.S
 
 type tunFake struct {
 	state                          tun.Snapshot
+	traffic                        tun.TrafficProof
+	changeTraffic                  func(*tun.TrafficProof)
 	failRead, failRemove, noEffect bool
 	removes                        int
 	checkIdle                      func() bool
@@ -39,7 +41,7 @@ type tunFake struct {
 }
 
 func testTunState() tun.Snapshot {
-	return tun.Snapshot{Elevated: true, Protected: true, DriverReady: true, OwnershipReady: true,
+	return tun.Snapshot{Elevated: true, Protected: true, Driver: tun.DriverRunning, OwnershipReady: true,
 		Baseline: tun.Baseline{Uplink: 1, Routes: 2, DNS: 3}}
 }
 
@@ -55,7 +57,14 @@ func (f *tunFake) Inspect(_ context.Context, target tun.Target, gen string) (tun
 		gen != "" && f.state.Owner != target.Operation {
 		return tun.Snapshot{}, errors.New(syntheticMarker)
 	}
-	return f.state, nil
+	s := f.state
+	if gen != "" {
+		s.Traffic = f.traffic
+		if f.changeTraffic != nil {
+			f.changeTraffic(&s.Traffic)
+		}
+	}
+	return s, nil
 }
 
 func (f *tunFake) RemoveOwned(_ context.Context, target tun.Target, expected tun.Snapshot) error {
@@ -97,6 +106,7 @@ func (e *tunCore) Start(ctx context.Context, p engine.Plan) engine.Problem {
 		if p.TUN && !e.noProof && !e.denied {
 			e.network.state.Proven = testObjects()
 			e.network.state.Present, e.network.state.Owner = testObjects(), record.Operation
+			e.network.traffic = tun.TrafficProof{Generation: e.Snapshot().Generation, Objects: testObjects(), IPv4: true, IPv6: true}
 		}
 	}
 	return result
@@ -145,7 +155,9 @@ func TestManagedTunGate(t *testing.T) {
 		change     func(*tunHarness)
 	}{
 		{"not elevated", "tun_permission", func(h *tunHarness) { h.net.state.Elevated = false }},
-		{"driver", "tun_driver_missing", func(h *tunHarness) { h.net.state.DriverReady = false }},
+		{"driver", "tun_driver_missing", func(h *tunHarness) { h.net.state.Driver = tun.DriverAbsent }},
+		{"unknown driver", "tun_driver_missing", func(h *tunHarness) { h.net.state.Driver = "" }},
+		{"untrusted driver", "tun_driver_missing", func(h *tunHarness) { h.net.state.Driver = tun.DriverUntrusted }},
 		{"replaceable inputs", "tun_unprotected", func(h *tunHarness) { h.net.state.Protected = false }},
 		{"unapproved", "tun_unverified", func(h *tunHarness) { h.versions.approved = false }},
 		{"version", "tun_unverified", func(h *tunHarness) { h.reg[engine.SingBox] = "1.14.12" }},
@@ -154,6 +166,7 @@ func TestManagedTunGate(t *testing.T) {
 		{"DNS unavailable", "tun_baseline_unknown", func(h *tunHarness) { h.net.state.Baseline.DNS = 0 }},
 		{"no ownership source", "tun_owner_unknown", func(h *tunHarness) { h.net.state.OwnershipReady = false }},
 		{"occupied", "tun_conflict", func(h *tunHarness) { h.net.state.Present.Interface = 1 }},
+		{"stale traffic", "tun_conflict", func(h *tunHarness) { h.net.state.Traffic.IPv6 = true }},
 		{"other tunnel", "tun_conflict", func(h *tunHarness) { h.net.state.OtherTun = true }},
 		{"route", "tun_conflict", func(h *tunHarness) { h.net.state.RouteConflict = true }},
 		{"DNS", "tun_conflict", func(h *tunHarness) { h.net.state.DNSConflict = true }},
@@ -172,10 +185,10 @@ func TestManagedTunGate(t *testing.T) {
 				t.Fatal("missing safe gate reason")
 			}
 			checkManagedSafe(t, status)
-			_, p = h.PreviewTun(t.Context(), c, true)
+			preview, p := h.PreviewTun(t.Context(), c, true)
 			assertManaged(t, p, tc.code)
 			checkManagedSafe(t, p)
-			if status.Enabled || status.Available || len(h.core.starts) != 1 || h.current() != c || h.Snapshot().Mode != render.Manual || h.net.removes != 0 {
+			if preview.ID != "" || status.Enabled || status.Available || len(h.core.starts) != 1 || h.current() != c || h.Snapshot().Mode != render.Manual || h.net.removes != 0 {
 				t.Fatal("gate changed running mode")
 			}
 		})

@@ -36,9 +36,48 @@ func (o Objects) SubsetOf(p Objects) bool {
 		(o.IPv6 == 0 || o.IPv6 == p.IPv6) && (o.DNS == 0 || o.DNS == p.DNS)
 }
 
+// DriverState describes a read-only SCM check. The zero value means that
+// inspection did not run. Only DriverRunning passes the driver gate.
+type DriverState string
+
+const (
+	DriverUnknown   DriverState = "query_failed"
+	DriverAbsent    DriverState = "absent"
+	DriverWrongType DriverState = "wrong_type"
+	DriverInactive  DriverState = "inactive"
+	DriverUntrusted DriverState = "image_unverified"
+	DriverRunning   DriverState = "running_protected"
+)
+
+// Observation is diagnostic only. An alias can be reopened by the core.
+// Neither a route lookup nor the presence of DNS settings demonstrates
+// packet delivery or identifies the process which created an object.
+type Observation struct {
+	Default4, Default6               bool
+	Candidate, Up, DNS               bool
+	Route4, Route6, Chosen4, Chosen6 bool
+}
+
+// TrafficProof must attest to actual IPv4 and IPv6 traffic on the exact
+// verified interface for this supervised generation. It is transient and
+// must never confer ownership or be used to authorize removal.
+type TrafficProof struct {
+	Generation string
+	Objects    Objects
+	IPv4, IPv6 bool
+}
+
+func (p TrafficProof) Valid(generation string, owned Objects) bool {
+	return generation != "" && p.Generation == generation && owned.Complete() &&
+		p.Objects == owned && p.IPv4 && p.IPv6
+}
+
 type Snapshot struct {
 	Baseline Baseline
 	Present  Objects
+	Driver   DriverState
+	Observed Observation
+	Traffic  TrafficProof
 	// OwnershipReady requires an independent source linking changes to a
 	// supervised generation. Proven contains only identities it attests to.
 	// Enumerating the interface, routes and DNS cannot supply such a link.
@@ -47,7 +86,7 @@ type Snapshot struct {
 	// Only set after independent ownership proof for ALL present objects.
 	// A matching interface name alone is never evidence.
 	Owner                                                string
-	Elevated, DriverReady, Protected                     bool
+	Elevated, Protected                                  bool
 	OtherTun, RouteConflict, DNSConflict, UnsafeListener bool
 }
 
@@ -65,7 +104,8 @@ func (s Snapshot) Proves(operation string, recorded Objects) bool {
 
 type Adapter interface {
 	// Inspect is read only. When generation is supplied, also verify that
-	// the supervised process created the changes before returning Owner.
+	// the supervised process created the changes before returning Owner,
+	// and separately attest to both traffic families in Traffic.
 	Inspect(ctx context.Context, target Target, generation string) (Snapshot, error)
 	// Recheck ownership, baseline and exact expected identities at the
 	// point of mutation, stopping on any change. No broad reset is allowed.
