@@ -163,6 +163,16 @@ func wireGuardOptions(f fields, n *catalog.Node) {
 	}
 }
 
+// Some exporters attach mode to every link. Only gRPC and XHTTP (including
+// its SplitHTTP spelling) have a mode to preserve and validate.
+func linkMode(f fields, n *catalog.Node) {
+	mode := f.str("mode", "")
+	switch n.Transport {
+	case "grpc", "xhttp", "splithttp":
+		n.Mode = mode
+	}
+}
+
 func linkTransport(f fields, n *catalog.Node) {
 	if n.Transport == "grpc" {
 		n.Authority = f.normalizedOption(strings.ToLower, "host", "authority")
@@ -180,10 +190,6 @@ func linkTransport(f fields, n *catalog.Node) {
 	} else {
 		n.Path = f.str("path", "")
 		n.Host = f.str("host", "")
-	}
-	switch n.Transport {
-	case "grpc", "xhttp", "splithttp":
-		n.Mode = f.str("mode", "")
 	}
 }
 

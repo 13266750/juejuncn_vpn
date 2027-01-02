@@ -94,6 +94,7 @@ func vmess(s string) (catalog.Node, *catalog.Issue) {
 	}
 	f.expect("scy", "auto")
 	n.Transport = f.str("net", "tcp")
+	linkMode(f, &n)
 	linkTransport(f, &n)
 	if t := f.str("type", ""); t != "" && t != "none" {
 		if n.Transport == "grpc" && n.Mode == "" {
@@ -181,6 +182,7 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 	if f.err != nil && n.Protocol != "shadowsocks" {
 		return n, f.err
 	}
+	linkMode(f, &n)
 	main = strings.TrimSuffix(main, "/")
 	legacy := scheme == "ss" && !strings.Contains(main, "@")
 	if legacy {
