@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,18 +63,30 @@ func validDigest(d string) bool {
 	return err == nil
 }
 
-// Approval is bound to one specific Windows amd64 release. Empty means
-// display-only. Extend this table only with VM-verified asset identities.
+// Approval is bound to one specific Windows amd64 release asset.
 type approval struct {
 	kind        Kind
 	version     string
 	id          int64
+	size        int64
 	digest      string
 	observation bool
 	tun         bool
 }
 
-func approvedVersions() []approval { return nil }
+// Only the two manual-mode releases exercised in docs/68 and docs/69.
+// A republished asset needs its own acceptance, even at the same tag.
+func approvedVersions() []approval {
+	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+		return nil
+	}
+	return []approval{
+		{kind: SingBox, version: "1.14.13", id: 977324468, size: 31412280,
+			digest: "sha256:1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11"},
+		{kind: Xray, version: "26.12.31", id: 976034009, size: 17187063,
+			digest: "sha256:541f954e95784443e84a0fe5fd09d636d139e155273b095cd810adc008bcd4b3"},
+	}
+}
 
 type Capabilities struct {
 	Verified    bool
@@ -93,9 +106,9 @@ type Registry struct {
 	idle        time.Duration
 }
 
-func (r *Registry) capabilities(k Kind, v string, id int64, digest string) Capabilities {
+func (r *Registry) capabilities(k Kind, v string, id, size int64, digest string) Capabilities {
 	for _, a := range r.approvals {
-		if a.kind == k && a.version == v && a.id == id && a.digest == digest && validDigest(digest) {
+		if a.kind == k && a.version == v && a.id == id && a.size == size && a.digest == digest && validDigest(digest) {
 			return Capabilities{Verified: true, Observation: a.observation, TUN: k == SingBox && a.tun}
 		}
 	}
@@ -171,7 +184,7 @@ func (r *Registry) offer(p Provider, g remoteRelease) (Offer, Issue) {
 		}
 	}
 	o := Offer{Kind: p.kind, Tag: g.Tag, Version: v, AssetName: a.Name, Size: a.Size, PublishedAt: g.PublishedAt, id: a.ID, digest: strings.ToLower(a.Digest)}
-	o.Capabilities = r.capabilities(o.Kind, v, o.id, o.digest)
+	o.Capabilities = r.capabilities(o.Kind, v, o.id, o.Size, o.digest)
 	switch {
 	case a.Digest == "":
 		// Neither upstream checksum file format is approved yet. Never guess.
@@ -244,7 +257,7 @@ func (r *Registry) validateOffer(o Offer) (Provider, Issue) {
 	if o.digest == "" {
 		return p, issue(NoDigest)
 	}
-	if !r.capabilities(o.Kind, o.Version, o.id, o.digest).Verified {
+	if !r.capabilities(o.Kind, o.Version, o.id, o.Size, o.digest).Verified {
 		return p, issue(Unverified)
 	}
 	if o.AssetName != p.asset(o.Version) || o.Size <= 0 || o.Size > maxAssetSize {

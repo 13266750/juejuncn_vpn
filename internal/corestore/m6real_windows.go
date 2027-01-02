@@ -33,7 +33,7 @@ func (vm *M1VM) M6Install(ctx context.Context, k Kind) (string, Issue) {
 	if o.Version != v || !validDigest(o.digest) {
 		return "identity", issue(InvalidDigest)
 	}
-	vm.approvals = append(vm.approvals, approval{kind: k, version: v, id: o.id, digest: o.digest, observation: k == SingBox})
+	vm.approvals = append(vm.approvals, approval{kind: k, version: v, id: o.id, size: o.Size, digest: o.digest, observation: k == SingBox})
 	original := vm.assets.Transport
 	defer func() { vm.assets.Transport = original }()
 	vm.assets.Transport = m6Zip{p.download(v), filepath.Join(filepath.Dir(vm.Root), p.asset(v))}

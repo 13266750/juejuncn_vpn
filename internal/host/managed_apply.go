@@ -21,6 +21,15 @@ type ManagedPlanPreview struct {
 	Observation Issue
 }
 
+// Manual-mode features exercised in docs/68. This is applied only after
+// checking the installed asset. New approvals need separate render evidence.
+func productionFeatures(kind engine.Kind, version string) render.Features {
+	if kind == engine.SingBox && version == "1.14.13" || kind == engine.Xray && version == "26.12.31" {
+		return render.Trojan | render.TLS | render.Routing | render.Reject
+	}
+	return 0
+}
+
 func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (render.Version, Issue) {
 	if m.registry == nil {
 		return render.Version{}, managedIssue("version_unverified")
@@ -42,6 +51,8 @@ func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (re
 			v.Capabilities.TUN = kind == engine.SingBox && entry.Capabilities.TUN
 			if m.opts.Features != nil {
 				v.Features = m.opts.Features(kind, s.Selected)
+			} else {
+				v.Features = productionFeatures(kind, s.Selected)
 			}
 			if kind == engine.SingBox && entry.Capabilities.Observation && m.opts.ControlIsolated != nil {
 				v.Capabilities.ClashAPI = true

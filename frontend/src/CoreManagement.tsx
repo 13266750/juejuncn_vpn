@@ -105,7 +105,7 @@ export function CoreManagement({ m }: { m: Model }) {
   return <>
     <section className="panel block core-summary">
       <h2>托管核心</h2>
-      <p>当前生产审批表为空。未核验的版本不能安装、选用或启动。只有手动获取官方版本时才会联网查询。</p>
+      <p>Windows x64 仅批准 sing-box 1.14.13 和 Xray 26.12.31，均不支持启用 TUN。请手动查询官方版本，仅可安装、选用和启动已审批的发行包。</p>
       <p>切换版本前请先停止内核并恢复系统代理。下载完成后不会自动选择或启动。</p>
     </section>
     <Notice code={progress.error} />

@@ -164,7 +164,7 @@ func (p Program) Capabilities() Capabilities {
 	if p.registry == nil {
 		return Capabilities{}
 	}
-	return p.registry.capabilities(p.kind, p.record.Version, p.record.AssetID, p.record.Digest)
+	return p.registry.capabilities(p.kind, p.record.Version, p.record.AssetID, p.record.Size, p.record.Digest)
 }
 
 func (p Program) Pin(ctx context.Context) (*Lease, Issue) {
@@ -256,7 +256,7 @@ func (r *Registry) Installed(ctx context.Context, k Kind) (Snapshot, Issue) {
 			}
 			continue
 		}
-		caps := r.capabilities(k, rec.Version, rec.AssetID, rec.Digest)
+		caps := r.capabilities(k, rec.Version, rec.AssetID, rec.Size, rec.Digest)
 		out.Installed = append(out.Installed, Installation{rec.Version, rec.Tag, rec.Size, rec.InstalledAt, caps})
 		if m.Selected == rec.Version && caps.Verified {
 			out.Selected = m.Selected

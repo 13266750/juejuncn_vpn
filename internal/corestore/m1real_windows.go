@@ -50,6 +50,8 @@ func OpenM1VM() (*M1VM, Issue) {
 		return nil, issue(UnsafePath)
 	}
 	r := m.Managed()
+	// Keep the tagged VM's temporary approvals independent of production.
+	r.approvals = nil
 	return &M1VM{r, dir, private}, Issue{}
 }
 
@@ -62,7 +64,7 @@ func (vm *M1VM) Candidates(ctx context.Context, k Kind) (Releases, Issue) {
 	}
 	for _, item := range list.Items {
 		if item.Blocked.Code == Unverified && validDigest(item.digest) {
-			vm.approvals = append(vm.approvals, approval{kind: k, version: item.Version, id: item.id, digest: item.digest})
+			vm.approvals = append(vm.approvals, approval{kind: k, version: item.Version, id: item.id, size: item.Size, digest: item.digest})
 		}
 	}
 	return list, Issue{}
@@ -72,6 +74,7 @@ type vmReceipt struct {
 	Kind    Kind
 	Version string
 	ID      int64
+	Size    int64
 	Digest  string
 }
 
@@ -107,7 +110,7 @@ func (vm *M1VM) SealPair(k Kind, versions []string) Issue {
 	for _, v := range versions {
 		for _, a := range vm.approvals {
 			if a.kind == k && a.version == v {
-				pair = append(pair, vmReceipt{k, v, a.id, a.digest})
+				pair = append(pair, vmReceipt{k, v, a.id, a.size, a.digest})
 				break
 			}
 		}
@@ -158,12 +161,12 @@ func (vm *M1VM) OpenPair(k Kind) ([]string, Issue) {
 		return nil, issue(InvalidState)
 	}
 	for _, a := range pair {
-		if a.Kind != k || !ValidVersion(a.Version) || !validDigest(a.Digest) || a.ID <= 0 {
+		if a.Kind != k || !ValidVersion(a.Version) || !validDigest(a.Digest) || a.ID <= 0 || a.Size <= 0 || a.Size > maxAssetSize {
 			return nil, issue(InvalidState)
 		}
 	}
 	for _, a := range pair {
-		vm.approvals = append(vm.approvals, approval{kind: k, version: a.Version, id: a.ID, digest: a.Digest})
+		vm.approvals = append(vm.approvals, approval{kind: k, version: a.Version, id: a.ID, size: a.Size, digest: a.Digest})
 	}
 	return []string{pair[0].Version, pair[1].Version}, Issue{}
 }
