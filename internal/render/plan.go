@@ -43,11 +43,11 @@ type Version struct {
 	ControlIsolated bool
 }
 type Options struct {
-	ProfileID          string
-	Kind, Mode         string
-	SingBox, Xray      Version
-	UDPAvailable       bool
-	ConfirmObservation bool
+	ProfileID             string
+	Kind, Mode            string
+	SingBox, Xray, Mihomo Version
+	UDPAvailable          bool
+	ConfirmObservation    bool
 	// A host-generated operation ID is issued only after platform preflight.
 	TunOperation string
 	Occupied     []uint16
@@ -242,24 +242,35 @@ func resolve(s catalog.Snapshot, o Options) (resolved, *catalog.Issue) {
 	if r.summary.Required&Hysteria2 != 0 && !o.UDPAvailable {
 		return r, problem("udp_unavailable", "transport", "所选节点需要可用的 UDP 网络。")
 	}
-	ready := func(v Version, sing bool) bool {
-		return corestore.ValidVersion(v.Number) && v.Capabilities.Verified && (!sing || v.Capabilities.Mixed) &&
-			v.Features&r.summary.Required == r.summary.Required
+	// Preserve an applicable last-good choice even if its release is missing.
+	// Otherwise retain the original preference order, then consider mihomo.
+	if p.LastGoodKind != "" && allowed&catalog.ForKind(p.LastGoodKind) != 0 {
+		allowed = catalog.ForKind(p.LastGoodKind)
 	}
-	k := catalog.SingBox
-	if allowed == catalog.Ray || allowed == catalog.Both && (p.LastGoodKind == catalog.Xray || p.LastGoodKind == "" && !ready(o.SingBox, true) && ready(o.Xray, false)) {
-		k = catalog.Xray
+	var v Version
+	for _, candidate := range []struct {
+		kind    string
+		version Version
+	}{{catalog.SingBox, o.SingBox}, {catalog.Xray, o.Xray}, {catalog.Mihomo, o.Mihomo}} {
+		if allowed&catalog.ForKind(candidate.kind) == 0 {
+			continue
+		}
+		if r.summary.Kind == "" {
+			r.summary.Kind = candidate.kind
+		}
+		ver := candidate.version
+		if corestore.ValidVersion(ver.Number) && ver.Capabilities.Verified &&
+			(candidate.kind == catalog.Xray || ver.Capabilities.Mixed) && ver.Features&r.summary.Required == r.summary.Required {
+			r.summary.Kind, v = candidate.kind, ver
+			break
+		}
 	}
-	r.summary.Kind = k
-	v := o.SingBox
-	if k == catalog.Xray {
-		v = o.Xray
-	}
-	if !ready(v, k == catalog.SingBox) {
+	k := r.summary.Kind
+	if v.Number == "" {
 		return r, problem("version_unverified", "version", "请安装并选择已验证所需能力的对应版本。")
 	}
 	r.summary.Version = v.Number
-	if r.summary.Observe && (!o.ConfirmObservation || !v.ControlIsolated || k == catalog.SingBox && !v.Capabilities.ClashAPI || k == catalog.Xray && !v.Capabilities.Stats) {
+	if r.summary.Observe && (k == catalog.Mihomo || !o.ConfirmObservation || !v.ControlIsolated || k == catalog.SingBox && !v.Capabilities.ClashAPI || k == catalog.Xray && !v.Capabilities.Stats) {
 		return r, problem("stats_unavailable", "observe", "未确认观测授权、隔离或版本能力，请关闭观测后重试。")
 	}
 	listeners, e := CheckPorts(loopback, engine.Kind(k), s.Settings.Ports, r.summary.Observe, o.Occupied)
@@ -295,6 +306,8 @@ func Build(s catalog.Snapshot, o Options) (Plan, *catalog.Issue) {
 		} else {
 			p.config, err = json.Marshal(c)
 		}
+	} else if p.summary.Kind == catalog.Mihomo {
+		p.config, err = json.Marshal(r.mihomo())
 	} else {
 		p.config, err = json.Marshal(r.ray())
 	}

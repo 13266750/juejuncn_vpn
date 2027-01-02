@@ -63,7 +63,11 @@ func TestManagedPreviewConstraints(t *testing.T) {
 	}
 	h.store.graphs[s.Revision] = s
 	_, p = h.PreviewApply(t.Context(), h.current(), "")
-	assertManaged(t, p, "engine_conflict")
+	assertManaged(t, p, "version_unverified")
+	h.reg[engine.Mihomo] = "1.19.36"
+	if h.preview("").Summary.Kind != catalog.Mihomo {
+		t.Fatal("combined plan requires mihomo")
+	}
 	if !h.core.Idle() || len(h.core.starts) != 0 {
 		t.Fatal("preview launched a process")
 	}

@@ -1,4 +1,4 @@
-// Package corestore manages official Windows x64 packages for sing-box and Xray.
+// Package corestore manages official Windows x64 packages for sing-box, Xray and mihomo.
 package corestore
 
 import (

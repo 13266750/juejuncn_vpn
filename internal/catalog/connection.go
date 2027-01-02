@@ -111,12 +111,12 @@ func (c *Connection) Normalize() {
 
 func (c Connection) Engines() Engines {
 	if c.Protocol == "hysteria2" {
-		return Sing
+		return Sing | Meta
 	}
 	if c.Flow != "" {
-		return Ray
+		return Ray | Meta
 	}
-	return Both
+	return All
 }
 
 func (c Connection) Check() *Issue {

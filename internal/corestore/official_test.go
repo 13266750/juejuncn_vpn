@@ -15,7 +15,7 @@ import (
 
 func TestTunApprovalScope(t *testing.T) {
 	d := "sha256:" + strings.Repeat("1", 64)
-	for _, k := range []Kind{SingBox, Xray} {
+	for _, k := range managedKinds() {
 		a := approval{kind: k, version: "1.14.13", id: 7, size: 42, digest: d, observation: true}
 		r := Registry{approvals: []approval{a}}
 		if r.capabilities(k, a.version, 7, 42, d).TUN {
@@ -42,6 +42,9 @@ func managedZip(t *testing.T, k Kind, v string) []byte {
 	t.Helper()
 	prefix := ""
 	p, _ := provider(k)
+	if k == Mihomo {
+		return makeZip(t, entry{p.exe, peFixture(t, pe.IMAGE_FILE_MACHINE_AMD64), 0700})
+	}
 	if k == SingBox {
 		prefix = strings.TrimSuffix(p.asset(v), ".zip") + "/"
 	}
@@ -73,7 +76,7 @@ func serveManaged(t *testing.T, r *Registry, k Kind, v string, data []byte) Offe
 }
 
 func TestOfficialPages(t *testing.T) {
-	for _, k := range []Kind{SingBox, Xray} {
+	for _, k := range managedKinds() {
 		p, _ := provider(k)
 		r := manager(t).Managed()
 		pages := 0
@@ -120,6 +123,29 @@ func TestOfficialPages(t *testing.T) {
 		_, i = r.Available(t.Context(), k)
 		expect(t, i, InvalidRelease)
 	}
+}
+
+func TestMihomoAsset(t *testing.T) {
+	r := manager(t).Managed()
+	p, ok := provider(Mihomo)
+	const version = "1.19.36"
+	if !ok || p.download(version) != "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1.19.36.zip" ||
+		!p.entry(version, "mihomo-windows-amd64.exe") || p.entry(version, "mihomo.exe") || p.entry(version, "nested/mihomo-windows-amd64.exe") {
+		t.Fatal("unexpected release layout")
+	}
+	for _, name := range []string{"mihomo-windows-amd64-compatible-v1.19.36.zip", "mihomo-windows-amd64-v3-v1.19.36.zip", "mihomo-windows-arm64-v1.19.36.zip", "mihomo-linux-amd64-v1.19.36.gz", "Source code (zip)"} {
+		g := remote(Mihomo, version, []byte{1})
+		g.Assets[0].Name = name
+		_, i := r.offer(p, g)
+		expect(t, i, NoAsset)
+	}
+	g := remote(Mihomo, version, []byte{1})
+	g.Assets[0].Digest = ""
+	o, i := r.offer(p, g)
+	expect(t, i, "")
+	expect(t, o.Blocked, NoDigest)
+	_, i = r.Install(t.Context(), o, nil)
+	expect(t, i, NoDigest)
 }
 
 func TestOfficialMetadataAndTransport(t *testing.T) {

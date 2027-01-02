@@ -85,6 +85,9 @@ func centralOK(f io.ReaderAt, size int64) bool {
 // approved entry with path.Split. Only the versioned sing-box layout may
 // carry libcronet.dll. All runtime files stay in the verified inventory.
 func (p Provider) allowsCompanion(programDir, name string) bool {
+	if p.kind == Mihomo {
+		return false
+	}
 	if p.kind == SingBox && programDir != "" && name == programDir+"libcronet.dll" {
 		return true
 	}
@@ -104,6 +107,9 @@ func (p Provider) allowsCompanion(programDir, name string) bool {
 func inspectManaged(files []*zip.File, p Provider, v string) (string, Issue) {
 	if len(files) > maxEntries {
 		return "", issue(TooLarge)
+	}
+	if p.kind == Mihomo && len(files) != 1 {
+		return "", issue(UnsafeArchive)
 	}
 	names := map[string]archiveName{}
 	var total uint64

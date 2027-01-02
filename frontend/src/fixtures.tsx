@@ -35,6 +35,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
   const local: ManagedCoreSnapshot = { kind: 'sing-box', revision: 12, selected: '1.2.3',
     installed: [{ version: '1.2.3', size: '100', installedAt: '2026-03-09', capabilities: approved }] }
   const xray: ManagedCoreSnapshot = { kind: 'xray', revision: 1, selected: '', installed: null }
+  const mihomo: ManagedCoreSnapshot = { ...xray, kind: 'mihomo' }
   const transfer: TransferView = { jobId: '', kind: '', version: '', phase: 'idle', active: false, revision: 0,
     doneBytes: '', totalBytes: '', issue: ok, warning: ok }
   const profile: ProfileView = { id: 'p', label: '配置 1', formatLock: 'auto', preference: 'auto',
@@ -70,7 +71,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
   const backup = { counts, localAvailable: true, restored: false }
   const restored = { ...counts, nodes: 3, missingNodes: 3, missingSources: 1 }
   const restorePlan = () => ({ id: 'restore', expiresAt: expires(), mode: 'redacted', before: counts,
-    after: restored, settingsChanged: true, singBoxSelected: true, xraySelected: false })
+    after: restored, settingsChanged: true, singBoxSelected: true, xraySelected: false, mihomoSelected: false })
   const unused = async () => { throw new Error('Unexpected binding') }
   const api: ManagedAPI = {
     GetSnapshot: async () => reply({ generation: view.generation, requestId: 0 }, view),
@@ -80,7 +81,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
     PreviewApply: async r => reply(r, { id: 'apply', revision: view.revision, expiresAt: expires(), kind: local.kind,
       profileId: 'p', version: local.selected, compatible: 3, nodes: 1, rules: 0, http: 2080, socks: 2080, observe: false,
       observation: ok, disconnect: view.phase === 'ready', impact: '' }),
-    ApplyPlan: done, CoreList: async (r, k) => reply(r, k === 'sing-box' ? local : xray),
+    ApplyPlan: done, CoreList: async (r, k) => reply(r, k === 'sing-box' ? local : k === 'mihomo' ? mihomo : xray),
     CoreAvailable: async (r, kind) => reply(r, { kind, items: [release], truncated: false, expiresAt: expires() }),
     CoreProgress: async r => reply(r, transfer),
     CoreDownload: async (r, kind) => {
@@ -141,7 +142,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
     },
   }
   for (const k of Object.keys(api) as (keyof ManagedAPI)[]) vi.spyOn(api, k)
-  return { api: vi.mocked(api), view, profile, nodes, group, sources, local, xray, transfer, imported, settings, proxy, tun, login,
+  return { api: vi.mocked(api), view, profile, nodes, group, sources, local, xray, mihomo, transfer, imported, settings, proxy, tun, login,
     routes, test, job, traffic, connections, logs, restorePlan }
 }
 export function setup() {

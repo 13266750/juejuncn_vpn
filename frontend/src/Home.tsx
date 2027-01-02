@@ -15,10 +15,12 @@ export function Home({ m, go }: { m: Model; go: Go }) {
     { enabled: !!nextId && nextId !== v.runningProfileId, key: nextId })
   const sing = useQuery(m, (a, r) => a.CoreList(r, 'sing-box'))
   const xray = useQuery(m, (a, r) => a.CoreList(r, 'xray'))
+  const mihomo = useQuery(m, (a, r) => a.CoreList(r, 'mihomo'))
+  const cores = [sing, xray, mihomo]
   const [kind, choose] = useState('auto')
   const { plan, preview, accept, clear, opener } = usePreview<PlanPreview>(m)
   const active = ready(v)
-  const available = [sing, xray].some(list => list.data && (kind === 'auto' || list.data.kind === kind) &&
+  const available = cores.some(list => list.data && (kind === 'auto' || list.data.kind === kind) &&
     list.data.installed?.some(i => i.version === list.data?.selected && i.capabilities.verified))
   const profile = (id: string) => {
     const item = profiles.data?.find(p => p.id === id)
@@ -31,7 +33,7 @@ export function Home({ m, go }: { m: Model; go: Go }) {
     return ids.slice(0, 8).map(id => labels.get(id) ?? '引用待核对').join('、') + (ids.length > 8 ? ' 等 ' + ids.length + ' 个' : '')
   }
   const candidate = describe((v.candidate.groups ?? []).map(g => g.nodeId), nextId === v.runningProfileId ? nodes : next)
-  const waiting = sing.loading || xray.loading || profiles.loading
+  const waiting = cores.some(q => q.loading) || profiles.loading
   const action = active ? '预览切换' : '启动'
   const locked = m.disabled || !available || !v.candidate.profileId || v.mode === 'tun'
   return <>
@@ -56,7 +58,7 @@ export function Home({ m, go }: { m: Model; go: Go }) {
           <button className="link" onClick={() => go('groups')}><Rss aria-hidden />管理订阅与分组</button></div>}
       </div>
     </section>
-    {[...new Set([profiles.error, nodes.error, next.error, sing.error, xray.error].filter(Boolean))].map(code => <Notice key={code} code={code} />)}
+    {[...new Set([profiles.error, nodes.error, next.error, ...cores.map(q => q.error)].filter(Boolean))].map(code => <Notice key={code} code={code} />)}
     <div className="columns">
       <section className="panel block"><h2><Files aria-hidden />配置与节点</h2>
         <Facts rows={[
@@ -77,7 +79,7 @@ export function Home({ m, go }: { m: Model; go: Go }) {
       </section>
     </div>
     <section className="panel facts"><h2><Cpu aria-hidden />已选核心</h2>
-      {[sing, xray].map((q, i) => <span key={i}>{core(kinds[i]!)} <b>{q.data?.selected ? version(q.data.selected)
+      {cores.map((q, i) => <span key={i}>{core(kinds[i]!)} <b>{q.data?.selected ? version(q.data.selected)
         : q.loading || q.error ? '待核对' : '未选择'}</b></span>)}
       <button className="link" onClick={() => go('cores')}>管理版本</button></section>
     {plan && <Confirm opener={opener} title="确认运行计划" action={plan.disconnect ? '确认应用计划' : '确认启动'} cancel={clear}

@@ -5,6 +5,7 @@ package engine
 import (
 	"context"
 	"net"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -14,8 +15,10 @@ import (
 type Kind = corestore.Kind
 
 const (
-	SingBox = corestore.SingBox
-	Xray    = corestore.Xray
+	SingBox    = corestore.SingBox
+	Xray       = corestore.Xray
+	Mihomo     = corestore.Mihomo
+	MihomoPort = 2082
 )
 
 type Phase string
@@ -123,7 +126,7 @@ func DefaultPorts() Ports { return Ports{2080, 2081, 2090, 2091} }
 
 // Listeners validates only active purposes. Mixed represents one TCP socket.
 func (p Ports) Listeners(k Kind, observe bool) ([]Listener, Problem) {
-	if k != SingBox && k != Xray {
+	if k != SingBox && k != Xray && k != Mihomo {
 		return nil, problem(InvalidPlan)
 	}
 	if p == (Ports{}) {
@@ -141,6 +144,12 @@ func (p Ports) Listeners(k Kind, observe bool) ([]Listener, Problem) {
 		}
 		out = append(out, Listener{use, uint16(port)})
 		return true
+	}
+	if k == Mihomo {
+		if observe || p.HTTP == MihomoPort || p.SOCKS == MihomoPort || p.ClashAPI == MihomoPort || p.Stats == MihomoPort {
+			return nil, problem(InvalidPlan)
+		}
+		return []Listener{{Mixed, MihomoPort}}, Problem{}
 	}
 	if k == SingBox {
 		if !add(Mixed, p.HTTP) || observe && !add(ClashAPI, p.ClashAPI) {
@@ -205,6 +214,7 @@ type Driver interface {
 
 type singDriver struct{ common }
 type xrayDriver struct{ common }
+type mihomoDriver struct{ common }
 type common struct{}
 
 func driver(k Kind) Driver {
@@ -213,6 +223,8 @@ func driver(k Kind) Driver {
 		return singDriver{}
 	case Xray:
 		return xrayDriver{}
+	case Mihomo:
+		return mihomoDriver{}
 	default:
 		return nil
 	}
@@ -228,5 +240,15 @@ func (singDriver) Capabilities(c corestore.Capabilities) Capabilities {
 }
 func (xrayDriver) Capabilities(c corestore.Capabilities) Capabilities {
 	return Capabilities{Verified: c.Verified, Stats: c.Verified && c.Observation}
+}
+func (mihomoDriver) InspectVersion() []string { return []string{"-v"} }
+func (mihomoDriver) Check(cfg string) []string {
+	return []string{"-t", "-d", filepath.Dir(cfg), "-f", cfg}
+}
+func (mihomoDriver) StartSpec(cfg string) []string {
+	return []string{"-d", filepath.Dir(cfg), "-f", cfg}
+}
+func (mihomoDriver) Capabilities(c corestore.Capabilities) Capabilities {
+	return Capabilities{Verified: c.Verified, Mixed: true}
 }
 func (common) Stop(p process) bool { return p.interrupt() }

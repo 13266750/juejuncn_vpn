@@ -17,9 +17,12 @@ type Kind string
 const (
 	SingBox Kind = "sing-box"
 	Xray    Kind = "xray"
+	Mihomo  Kind = "mihomo"
 )
 
-// Provider is closed over the two allowed repositories. No caller supplies a URL.
+func managedKinds() [3]Kind { return [3]Kind{SingBox, Xray, Mihomo} }
+
+// Provider is closed over the allowed repositories. No caller supplies a URL.
 type Provider struct {
 	kind Kind
 	repo string
@@ -30,6 +33,8 @@ func provider(k Kind) (Provider, bool) {
 	switch k {
 	case SingBox:
 		return Provider{k, "SagerNet/sing-box", "sing-box.exe"}, true
+	case Mihomo:
+		return Provider{k, "MetaCubeX/mihomo", "mihomo-windows-amd64.exe"}, true
 	case Xray:
 		return Provider{k, "XTLS/Xray-core", "xray.exe"}, true
 	}
@@ -40,6 +45,9 @@ func (p Provider) api() string { return "https://api.github.com/repos/" + p.repo
 func (p Provider) asset(v string) string {
 	if p.kind == SingBox {
 		return "sing-box-" + v + "-windows-amd64.zip"
+	}
+	if p.kind == Mihomo {
+		return "mihomo-windows-amd64-v" + v + ".zip"
 	}
 	return "Xray-windows-64.zip"
 }
@@ -74,13 +82,15 @@ type approval struct {
 	tun         bool
 }
 
-// Only the two manual-mode releases exercised in docs/68 and docs/69.
+// Only manual-mode releases exercised in docs/71 and docs/72.
 // A republished asset needs its own acceptance, even at the same tag.
 func approvedVersions() []approval {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		return nil
 	}
 	return []approval{
+		{kind: Mihomo, version: "1.19.36", id: 934760264, size: 24829029,
+			digest: "sha256:be7d4d65be38412824e1e2b0a416ca05ddacaaf74153756b4f0b7285c678cde7"},
 		{kind: SingBox, version: "1.14.13", id: 977324468, size: 31412280,
 			digest: "sha256:1f26cda2c91e9b295ca9d19d593bfa31cc42265638c36df7c0d24400d22eab11"},
 		{kind: Xray, version: "26.12.31", id: 976034009, size: 17187063,
@@ -187,7 +197,7 @@ func (r *Registry) offer(p Provider, g remoteRelease) (Offer, Issue) {
 	o.Capabilities = r.capabilities(o.Kind, v, o.id, o.Size, o.digest)
 	switch {
 	case a.Digest == "":
-		// Neither upstream checksum file format is approved yet. Never guess.
+		// No alternate checksum format has been approved. Never guess.
 		o.Blocked = issue(NoDigest)
 	case !o.Capabilities.Verified:
 		o.Blocked = issue(Unverified)

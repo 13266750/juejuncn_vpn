@@ -26,6 +26,9 @@ func (w *stream) finish() {
 		switch w.kind {
 		case SingBox:
 			w.matched = len(fields) == 3 && fields[0] == "sing-box" && fields[1] == "version" && fields[2] == w.version
+		case Mihomo:
+			w.matched = len(fields) >= 5 && fields[0] == "Mihomo" && fields[1] == "Meta" &&
+				fields[2] == "v"+w.version && fields[3] == "windows" && fields[4] == "amd64"
 		case Xray:
 			w.matched = len(fields) >= 2 && fields[0] == "Xray" && fields[1] == w.version
 		}

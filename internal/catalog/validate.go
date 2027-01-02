@@ -65,7 +65,7 @@ func (s Snapshot) Validate() *Issue {
 	for i, p := range s.Profiles {
 		if !claim(p.ID) || !claim(p.Routes.ID) || !validRev(p.Revision) || !validRev(p.Routes.Revision) || p.Routes.Revision > p.Revision || !Text(p.Name, 128) ||
 			p.FormatLock == "" || p.FormatLock != FormatLock(p.Kind) || ForKind(p.Preference) == 0 || p.DNS != "system" ||
-			!slices.Contains([]string{"", SingBox, Xray}, p.LastGoodKind) || len(p.SourceIDs) > MaxProfiles || p.FormatLock != Auto && len(p.SourceIDs) > 1 {
+			!slices.Contains([]string{"", SingBox, Xray, Mihomo}, p.LastGoodKind) || len(p.SourceIDs) > MaxProfiles || p.FormatLock != Auto && len(p.SourceIDs) > 1 {
 			return invalid("profile", i+1, "profile")
 		}
 		if p.ID == s.Active.ProfileID {

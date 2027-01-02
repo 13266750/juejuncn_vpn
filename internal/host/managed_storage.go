@@ -43,7 +43,7 @@ var managedID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
 func (t managedTarget) valid() bool {
 	return t.Revision > 0 && t.Revision <= catalog.MaxRevision && managedID.MatchString(t.ProfileID) &&
-		(t.Kind == engine.SingBox || t.Kind == engine.Xray) && corestore.ValidVersion(t.Version)
+		(t.Kind == engine.SingBox || t.Kind == engine.Xray || t.Kind == engine.Mihomo) && corestore.ValidVersion(t.Version)
 }
 
 // One rename publishes both the stage and the success pointer. Until then
@@ -192,10 +192,10 @@ func writeManagedFile(root *os.Root, name string, data []byte) (os.FileInfo, err
 // Runtime files belong to a single attempt. Never recursively remove a
 // directory, follow a replaced leaf or unlink an unverified predecessor.
 type managedConfig struct {
-	mu          sync.Mutex
-	dir         string
-	owner, file os.FileInfo
-	removed     bool
+	mu                 sync.Mutex
+	dir                string
+	owner, file, cache os.FileInfo
+	removed            bool
 }
 
 func prepareManagedConfig(base string, plan render.Plan, ports engine.Ports) (*managedConfig, engine.Plan, error) {
@@ -225,6 +225,14 @@ func prepareManagedConfig(base string, plan render.Plan, ports engine.Ports) (*m
 		return c, p, err
 	}
 	s := plan.Summary()
+	if s.Kind == catalog.Mihomo {
+		// Reserve the writable cache in this attempt, outside the pinned core.
+		// Cleanup must not unlink a replacement or unknown sibling.
+		c.cache, err = writeManagedFile(root, "cache.db", nil)
+		if err != nil {
+			return c, p, err
+		}
+	}
 	p = engine.Plan{Kind: engine.Kind(s.Kind), Version: s.Version, Revision: s.Revision, Ports: ports, Observe: s.Observe, TUN: s.Mode == render.TUN,
 		Config: filepath.Join(dir, "config.json"), ConfigDigest: sha256.Sum256(data)}
 	return c, p, nil
@@ -254,6 +262,18 @@ func (c *managedConfig) remove() bool {
 			return false
 		}
 		c.file = nil
+	}
+	if c.cache != nil {
+		root, err := os.OpenRoot(c.dir)
+		if err != nil {
+			return false
+		}
+		ok := removeManagedFile(root, "cache.db", c.cache)
+		root.Close()
+		if !ok {
+			return false
+		}
+		c.cache = nil
 	}
 	c.removed = os.Remove(c.dir) == nil
 	return c.removed

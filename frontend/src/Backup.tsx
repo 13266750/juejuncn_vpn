@@ -61,7 +61,7 @@ function RestorePanel({ m }: { m: Model }) {
   const stopped = idle(m.view) && !m.view.proxyActive && m.view.mode !== 'tun'
   const valid = plan && validCounts(plan.before) && validCounts(plan.after) &&
     (plan.mode === 'windows' || plan.mode === 'redacted') &&
-    [plan.settingsChanged, plan.singBoxSelected, plan.xraySelected].every(b => typeof b === 'boolean')
+    [plan.settingsChanged, plan.singBoxSelected, plan.xraySelected, plan.mihomoSelected].every(b => typeof b === 'boolean')
   return <section className="panel block archive-panel">
     <h2><FolderOpen aria-hidden />从归档恢复</h2>
     <p>选择可信的 .jvbackup 备份（最多 32 MiB）。先校验并预览，确认后整份替换当前配置与设置。</p>
@@ -78,7 +78,7 @@ function RestorePanel({ m }: { m: Model }) {
         <Summary counts={plan.after} before={plan.before} />
         <Missing counts={plan.after} />
         <p>{plan.settingsChanged ? '本地设置将被替换。' : '本地设置无变化。'}
-          sing-box {plan.singBoxSelected ? '已选版' : '未核实版本'}，Xray {plan.xraySelected ? '已选版' : '未核实版本'}。</p>
+          sing-box {plan.singBoxSelected ? '已选版' : '未核实版本'}，Xray {plan.xraySelected ? '已选版' : '未核实版本'}，mihomo {plan.mihomoSelected ? '已选版' : '未核实版本'}。</p>
         <p>{stopped ? '确认仅本次有效，恢复后保持停止。' : '请取消预览，停止内核并清理系统接入后重新选择。'}</p>
       </>}
     </Confirm>}

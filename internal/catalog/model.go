@@ -24,6 +24,7 @@ const (
 	Clash   = "clash"
 	SingBox = "sing-box"
 	Xray    = "xray"
+	Mihomo  = "mihomo"
 	Auto    = "auto"
 	Direct  = "direct"
 	Reject  = "reject"
@@ -34,7 +35,8 @@ type Engines uint8
 const (
 	Sing Engines = 1 << iota
 	Ray
-	Both = Sing | Ray
+	Meta
+	All = Sing | Ray | Meta
 )
 
 func ForKind(k string) Engines {
@@ -43,8 +45,10 @@ func ForKind(k string) Engines {
 		return Sing
 	case Xray:
 		return Ray
+	case Mihomo:
+		return Meta
 	case Auto:
-		return Both
+		return All
 	}
 	return 0
 }

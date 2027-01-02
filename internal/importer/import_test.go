@@ -60,7 +60,7 @@ func TestShareLinks(t *testing.T) {
 	for _, text := range []string{data, base64.StdEncoding.EncodeToString([]byte(data)), base64.RawURLEncoding.EncodeToString([]byte(data))} {
 		s := require(t, preview(catalog.Links, text))
 		p := s.Profiles[0]
-		if len(p.Nodes) != 7 || p.Nodes[2].Engines() != catalog.Ray || p.Nodes[6].Engines() != catalog.Sing || p.Nodes[1].Path != "/client" || len(p.Groups[0].Members) != 7 || len(s.Sources) > 0 {
+		if len(p.Nodes) != 7 || p.Nodes[2].Engines() != catalog.Ray|catalog.Meta || p.Nodes[6].Engines() != catalog.Sing|catalog.Meta || p.Nodes[1].Path != "/client" || len(p.Groups[0].Members) != 7 || len(s.Sources) > 0 {
 			t.Fatal("link mapping")
 		}
 	}

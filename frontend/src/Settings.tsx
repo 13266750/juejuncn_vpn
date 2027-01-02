@@ -21,7 +21,7 @@ function Preferences({ m, saved }: { m: Model; saved: ManagedSettings }) {
           aria-invalid={!port(edit[key])} onChange={e => set({ ...edit, [key]: Number(e.target.value) })} /></label>)}
     </div>
     {error && <span role="alert" className="field-error">{error}</span>}
-    <p>sing-box 使用混合入口和 Clash API，Xray 使用 HTTP、SOCKS 和 Stats。DNS 仅支持系统解析。</p>
+    <p>sing-box 使用混合入口和 Clash API，Xray 使用 HTTP、SOCKS 和 Stats。mihomo 使用独立混合端口 2082，请勿与上方端口重复。DNS 仅支持系统解析。</p>
     <div className="fields">
       <label className="field">日志级别<select value={edit.logLevel} onChange={e => set({ ...edit, logLevel: e.target.value })}>
         <option value="error">错误</option><option value="warning">警告</option></select></label>
@@ -103,17 +103,17 @@ function Tun({ m }: { m: Model }) {
   const t = info.partial
   const enabled = !!(t?.enabled || v.mode === 'tun')
   const pending = !!(v.tunWarning.code || v.recovery.code === 'tun_cleanup_pending' || t?.pending)
-  const wrongCore = v.kind === 'xray' || t?.kind === 'xray'
+  const wrongCore = [v.kind, t?.kind].find(k => k === 'xray' || k === 'mihomo')
   const approved = t?.approved && v.tun && t.elevated && t.resourcesReady
   const disabled = m.disabled || pending || !ready(v) || v.proxyActive || v.kind !== 'sing-box' ||
-    !info.data?.available || !!t?.warning.code || status.data !== enabled || wrongCore || !enabled && !approved
+    !info.data?.available || !!t?.warning.code || status.data !== enabled || !!wrongCore || !enabled && !approved
   return <section className="panel block">
     <h2><ShieldCheck aria-hidden />TUN</h2>
     <strong role="status">{pending ? '等待清理' : enabled ? '已启用' : info.loading ? '正在检查 TUN…' :
       !t || info.error && !t.warning.code ? '状态待核对' : '未启用'}</strong>
     <Notice code={info.error || status.error || t?.warning.code} />
     {t && <Facts rows={[['版本审批', yesNo(t.approved)], ['管理员权限', yesNo(t.elevated)], ['资源就绪', yesNo(t.resourcesReady)]]} />}
-    {wrongCore ? <p>Xray 不支持 TUN，请先切换到兼容的 sing-box。</p> :
+    {wrongCore ? <p>{core(wrongCore)} 不支持 TUN，请先切换到兼容的 sing-box。</p> :
       !enabled && !t?.approved && <p>缺少 TUN 审批或运行证据，当前无法启用。</p>}
     {v.proxyActive && <p>请先恢复系统代理。</p>}
     {pending && <p>请先在首页停止内核，确认已退出后再清理自有网卡、路由和 DNS。</p>}

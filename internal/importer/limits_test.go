@@ -16,7 +16,7 @@ func TestClashProtocolMatrix(t *testing.T) {
   - {name: hy, type: hysteria2, password: synthetic-hy, server: hy.example, port: 443, alpn: [h3]}
   - {name: reality, type: vless, uuid: ` + uuid + `, server: r.example, port: 443, tls: true, servername: site.example, client-fingerprint: chrome, flow: xtls-rprx-vision, reality-opts: {public-key: ` + key + `, short-id: "abcd"}}`
 	s := require(t, preview(catalog.Clash, data))
-	if len(s.Profiles[0].Nodes) != 5 || s.Profiles[0].Nodes[4].Engines() != catalog.Ray {
+	if len(s.Profiles[0].Nodes) != 5 || s.Profiles[0].Nodes[4].Engines() != catalog.Ray|catalog.Meta {
 		t.Fatal("protocol intersection")
 	}
 	for i, bad := range []string{

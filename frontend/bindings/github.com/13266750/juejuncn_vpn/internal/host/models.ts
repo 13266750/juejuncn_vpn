@@ -248,6 +248,7 @@ export interface RestorePreview {
     "settingsChanged": boolean;
     "singBoxSelected": boolean;
     "xraySelected": boolean;
+    "mihomoSelected": boolean;
 }
 
 export interface RoutePreview {

@@ -182,7 +182,7 @@ func (m *ManagedCoordinator) proxyEntryLocked(generation string) (managedProxyEn
 	if p.Code != "" {
 		return managedProxyEntry{}, p
 	}
-	if r.http.Port < 1024 || !(r.target.Kind == engine.SingBox && r.http.Purpose == engine.Mixed ||
+	if r.http.Port < 1024 || !((r.target.Kind == engine.SingBox || r.target.Kind == engine.Mihomo) && r.http.Purpose == engine.Mixed ||
 		r.target.Kind == engine.Xray && r.http.Purpose == engine.HTTP) {
 		return managedProxyEntry{}, invalidTarget()
 	}

@@ -28,7 +28,8 @@ import (
 // supervisor. The opt-in permits real downloads only in a fresh VMware guest
 // test directory containing just this untagged test executable.
 func TestProductionVM(t *testing.T) {
-	if os.Getenv("RELEASE71_VM") != "windows-amd64" {
+	mihomo := os.Getenv("RELEASE72_VM") == "windows-amd64"
+	if !mihomo && os.Getenv("RELEASE71_VM") != "windows-amd64" {
 		t.Skip("isolated VM only")
 	}
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\BIOS", registry.QUERY_VALUE)
@@ -40,7 +41,11 @@ func TestProductionVM(t *testing.T) {
 	if err != nil || !strings.Contains(model, "VMware") || windows.GetCurrentProcessToken().IsElevated() {
 		t.Fatal("standard VMware session required")
 	}
-	root := filepath.Join(os.Getenv("USERPROFILE"), "Release71")
+	folder := "Release71"
+	if mihomo {
+		folder = "Release72"
+	}
+	root := filepath.Join(os.Getenv("USERPROFILE"), folder)
 	exe, err := os.Executable()
 	if err != nil || !strings.EqualFold(filepath.Dir(exe), root) || !local.SafeArchivePath(root) {
 		t.Fatal("unexpected VM directory")
@@ -51,7 +56,7 @@ func TestProductionVM(t *testing.T) {
 	}
 	// Optional guest-only DNS for networks where the VM's default resolution
 	// of github.com times out. No static answers, HTTP changes or OS writes.
-	if os.Getenv("RELEASE71_DNS") == "223.5.5.5" {
+	if os.Getenv("RELEASE71_DNS") == "223.5.5.5" || os.Getenv("RELEASE72_DNS") == "223.5.5.5" {
 		previous := net.DefaultResolver
 		defer func() { net.DefaultResolver = previous }()
 		net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -64,7 +69,7 @@ func TestProductionVM(t *testing.T) {
 		t.Fatal(problem.Code)
 	}
 	app := filepath.Join(root, "app")
-	m, p := OpenManaged(local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}, manager.Managed(), ManagedOptions{})
+	m, p := OpenManaged(local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "managed")}, manager.Managed(), ManagedOptions{UDPAvailable: LocalUDPAvailable()})
 	assertManaged(t, p, "")
 	defer func() {
 		if m.Close() != nil {
@@ -75,13 +80,21 @@ func TestProductionVM(t *testing.T) {
 	ctx := t.Context()
 	c := m.Snapshot().ManagedCursor
 	input := ManagedInput{Options: importer.Options{Format: catalog.Links}, Data: managedLink("offline", "one")}
+	if mihomo {
+		input = mihomoSample()
+	}
 	preview, p := m.PreviewImport(ctx, c, input)
 	assertManaged(t, p, "")
 	assertManaged(t, m.CommitImport(ctx, c, preview.ID), "")
-	for _, tc := range []struct{ kind, version, tun string }{
+	type release struct{ kind, version, tun string }
+	cases := []release{
 		{catalog.SingBox, "1.14.13", "tun_unverified"},
 		{catalog.Xray, "26.12.31", "tun_unavailable"},
-	} {
+	}
+	if mihomo {
+		cases = []release{{catalog.Mihomo, "1.19.36", "tun_unavailable"}}
+	}
+	for _, tc := range cases {
 		if !t.Run(tc.kind, func(t *testing.T) {
 			r := requestFor(s)
 			installProductionVM(t, s, tc.kind, tc.version)
@@ -93,6 +106,10 @@ func TestProductionVM(t *testing.T) {
 			t.Log("selected", tc.version)
 			r = requestFor(s)
 			plan := bindingData(t, s.PreviewApply(ctx, r, tc.kind))
+			if mihomo && (plan.Nodes != 5 || plan.HTTP != engine.MihomoPort || plan.SOCKS != plan.HTTP || plan.Observe || plan.Compatible != uint8(catalog.Meta)) {
+				t.Fatal("mihomo plan")
+			}
+			t.Log("preview", plan.Nodes, plan.HTTP, plan.SOCKS)
 			bindingData(t, s.Start(ctx, r, plan.ID))
 			r = requestFor(s)
 			v := bindingData(t, s.Refresh(ctx, r))
@@ -172,8 +189,12 @@ func guestCores(t *testing.T, kind string) int {
 	n := 0
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		name := strings.ToLower(windows.UTF16ToString(e.ExeFile[:]))
-		if name == "sing-box.exe" || name == "xray.exe" {
-			if kind != "" && name != kind+".exe" {
+		if name == "sing-box.exe" || name == "xray.exe" || name == "mihomo-windows-amd64.exe" {
+			want := kind + ".exe"
+			if kind == catalog.Mihomo {
+				want = "mihomo-windows-amd64.exe"
+			}
+			if kind != "" && name != want {
 				t.Fatal("unexpected core")
 			}
 			n++

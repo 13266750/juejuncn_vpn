@@ -34,6 +34,7 @@ type RestorePreview struct {
 	SettingsChanged bool          `json:"settingsChanged"`
 	SingBoxSelected bool          `json:"singBoxSelected"`
 	XraySelected    bool          `json:"xraySelected"`
+	MihomoSelected  bool          `json:"mihomoSelected"`
 }
 
 func (s *ManagedService) BackupPreview(r ManagedRequest) ManagedResult[BackupView] {
@@ -246,9 +247,10 @@ func (s *ManagedService) PreviewRestore(ctx context.Context, r ManagedRequest) M
 		}
 		sing, _ := m.selected(j.ctx, engine.SingBox)
 		ray, _ := m.selected(j.ctx, engine.Xray)
+		meta, _ := m.selected(j.ctx, engine.Mihomo)
 		out = RestorePreview{ID: j.id, ExpiresAt: m.opts.Now().Add(time.Minute), Mode: mode,
 			Before: ArchiveCounts(backup.Count(before)), After: ArchiveCounts(backup.Count(next)),
-			SettingsChanged: before.Settings != next.Settings, SingBoxSelected: sing.Number != "", XraySelected: ray.Number != ""}
+			SettingsChanged: before.Settings != next.Settings, SingBoxSelected: sing.Number != "", XraySelected: ray.Number != "", MihomoSelected: meta.Number != ""}
 		return out, m.publish(j, &managedPreview{expires: out.ExpiresAt, restore: input, candidate: &next})
 	})
 }

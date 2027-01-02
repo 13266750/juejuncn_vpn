@@ -181,13 +181,16 @@ func (f *fakeManagedEngine) Start(ctx context.Context, p engine.Plan) engine.Pro
 		return engine.Problem{Code: result}
 	}
 	f.view.Phase = engine.Ready
-	f.view.Capabilities = engine.Capabilities{Verified: true, Mixed: p.Kind == engine.SingBox, ClashAPI: p.Observe && p.Kind == engine.SingBox}
-	socks := p.Ports.SOCKS
+	f.view.Capabilities = engine.Capabilities{Verified: true, Mixed: p.Kind == engine.SingBox || p.Kind == engine.Mihomo, ClashAPI: p.Observe && p.Kind == engine.SingBox}
+	http, socks := p.Ports.HTTP, p.Ports.SOCKS
+	if p.Kind == engine.Mihomo {
+		http, socks = engine.MihomoPort, engine.MihomoPort
+	}
 	if p.Kind == engine.SingBox {
 		socks = p.Ports.HTTP
 	}
 	f.view.Evidence = engine.EntryEvidence{Generation: f.view.Generation, Revision: p.Revision, Kind: p.Kind, Version: p.Version,
-		HTTP: uint16(p.Ports.HTTP), SOCKS: uint16(socks), VerifiedAt: time.Unix(1, 0)}
+		HTTP: uint16(http), SOCKS: uint16(socks), VerifiedAt: time.Unix(1, 0)}
 	if f.wrongEvidence {
 		f.view.Evidence.HTTP++
 	}

@@ -12,13 +12,13 @@ import (
 )
 
 func TestDriversAndReadiness(t *testing.T) {
-	for _, k := range []Kind{SingBox, Xray} {
+	for _, k := range []Kind{SingBox, Xray, Mihomo} {
 		synctest.Test(t, func(t *testing.T) {
 			s, b := harness(t, k)
 			b.slowUntil = 1500 * time.Millisecond
 			check(t, s.Start(t.Context(), b.plan), OK)
 			v := s.Snapshot()
-			if !v.CanOperate() || v.Evidence.HTTP != 2080 || v.Evidence.Revision != 7 || v.Capabilities.TUN {
+			if !v.CanOperate() || v.Evidence.HTTP != b.expectedHTTP() || v.Evidence.Revision != 7 || v.Capabilities.TUN {
 				t.Fatal("missing entry evidence")
 			}
 			want := []time.Duration{time.Second, 1200 * time.Millisecond, 1600 * time.Millisecond, 2400 * time.Millisecond}
@@ -34,8 +34,14 @@ func TestDriversAndReadiness(t *testing.T) {
 				addr = "127.0.0.1:2081"
 				calls = [][]string{{"version"}, {"run", "-test", "-config", cfg}, {"run", "-config", cfg}}
 			}
+			httpAddr := "127.0.0.1:2080"
+			if k == Mihomo {
+				port = MihomoPort
+				addr, httpAddr = "127.0.0.1:2082", "127.0.0.1:2082"
+				calls = [][]string{{"-v"}, {"-t", "-d", "fixture directory", "-f", cfg}, {"-d", "fixture directory", "-f", cfg}}
+			}
 			if !reflect.DeepEqual(b.calls, calls) || v.Evidence.SOCKS != port ||
-				!slices.Equal(b.dialHistory(), []string{"127.0.0.1:2080", addr, "127.0.0.1:2080", addr}) {
+				!slices.Equal(b.dialHistory(), []string{httpAddr, addr, httpAddr, addr}) {
 				t.Fatal("driver contract")
 			}
 			check(t, s.Start(t.Context(), b.plan), Busy)
@@ -77,7 +83,7 @@ func TestStartupFailures(t *testing.T) {
 		{func(b *fakeBackend) { b.badSOCKS.Store(true) }, ProbeTimeout, 3, 20 * time.Second},
 		{func(b *fakeBackend) { b.noResponse = true }, ProbeTimeout, 3, 20 * time.Second},
 	}
-	for _, k := range []Kind{SingBox, Xray} {
+	for _, k := range []Kind{SingBox, Xray, Mihomo} {
 		for _, tc := range tests {
 			synctest.Test(t, func(t *testing.T) {
 				s, b := harness(t, k)
@@ -91,7 +97,7 @@ func TestStartupFailures(t *testing.T) {
 				if (b.portsTaken || b.unauthorized) && len(b.dialHistory()) > 0 {
 					t.Fatal("probed foreign listener")
 				}
-				if b.conflict && (p.Port != 2080 || p.Purpose == "") {
+				if b.conflict && (p.Port != b.expectedHTTP() || p.Purpose == "") {
 					t.Fatal("no conflict detail")
 				}
 			})
@@ -206,36 +212,45 @@ func TestRecoveryBarrier(t *testing.T) {
 }
 
 func TestCrashAndReplacedListener(t *testing.T) {
-	for _, failed := range []Code{Exited, ListenerReplaced, OwnerUnknown} {
-		synctest.Test(t, func(t *testing.T) {
-			s, b := harness(t, SingBox)
-			check(t, s.Start(t.Context(), b.plan), OK)
-			gen := s.Snapshot().Generation
-			switch failed {
-			case Exited:
-				b.active.end()
-			case ListenerReplaced:
-				b.portsTaken = true
-				check(t, s.Refresh(t.Context(), gen), failed)
-			case OwnerUnknown:
-				b.active.changed.Store(true)
-				check(t, s.Refresh(t.Context(), gen), failed)
-			}
-			synctest.Wait()
-			if s.CanOperate(gen) || !b.restored || s.Snapshot().Problem.Code != failed {
-				t.Fatal("safety invalidation")
-			}
-			if failed == OwnerUnknown {
-				b.active.end()
+	for _, kind := range []Kind{SingBox, Xray, Mihomo} {
+		for _, failed := range []Code{Exited, ListenerReplaced, OwnerUnknown} {
+			synctest.Test(t, func(t *testing.T) {
+				s, b := harness(t, kind)
+				check(t, s.Start(t.Context(), b.plan), OK)
+				gen := s.Snapshot().Generation
+				switch failed {
+				case Exited:
+					b.active.end()
+				case ListenerReplaced:
+					b.portsTaken = true
+					check(t, s.Refresh(t.Context(), gen), failed)
+				case OwnerUnknown:
+					b.active.changed.Store(true)
+					check(t, s.Refresh(t.Context(), gen), failed)
+				}
 				synctest.Wait()
-				check(t, s.Stop(t.Context()), OK)
-			}
-			time.Sleep(10 * time.Minute)
-			if len(b.calls) != 3 || !s.Idle() {
-				t.Fatal("unexpected restart")
-			}
-		})
+				if s.CanOperate(gen) || !b.restored || s.Snapshot().Problem.Code != failed {
+					t.Fatal("safety invalidation")
+				}
+				if failed == OwnerUnknown {
+					b.active.end()
+					synctest.Wait()
+					check(t, s.Stop(t.Context()), OK)
+				}
+				time.Sleep(10 * time.Minute)
+				if len(b.calls) != 3 || !s.Idle() {
+					t.Fatal("unexpected restart")
+				}
+			})
+		}
 	}
+}
+
+func (b *fakeBackend) expectedHTTP() uint16 {
+	if b.plan.Kind == Mihomo {
+		return MihomoPort
+	}
+	return 2080
 }
 
 func TestPortPlanAndRedaction(t *testing.T) {
@@ -246,6 +261,9 @@ func TestPortPlanAndRedaction(t *testing.T) {
 		want    Code
 	}{
 		{SingBox, DefaultPorts(), true, OK}, {Xray, DefaultPorts(), true, OK},
+		{Mihomo, DefaultPorts(), true, InvalidPlan},
+		{Mihomo, Ports{HTTP: MihomoPort}, false, InvalidPlan},
+		{Mihomo, Ports{SOCKS: MihomoPort}, false, InvalidPlan},
 		{Xray, Ports{HTTP: 2080, SOCKS: 2080}, false, InvalidPlan},
 		{SingBox, Ports{HTTP: 1023}, false, InvalidPlan},
 		{Xray, Ports{HTTP: 65536, SOCKS: 1024}, false, InvalidPlan},

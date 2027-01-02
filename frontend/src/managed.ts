@@ -11,10 +11,11 @@ export type Call<T> = (api: ManagedAPI, r: ManagedRequest) => Promise<ManagedRes
 export type Page = 'home' | 'profiles' | 'groups' | 'routes' | 'tests' | 'traffic' | 'logs' | 'diagnostics' | 'settings' | 'cores' | 'backup'
 export type TestTarget = { generation: string; runningRevision: number; profileId: string; nodeId: string }
 export type Go = (page: Page, target?: TestTarget) => void
-export const kinds = ['sing-box', 'xray'] as const
-export const core = (kind: string) => kind === 'sing-box' ? 'sing-box' : kind === 'xray' ? 'Xray' : '未确认'
+export const kinds = ['sing-box', 'xray', 'mihomo'] as const
+export const core = (kind: string) => kind === 'sing-box' ? 'sing-box' : kind === 'xray' ? 'Xray' : kind === 'mihomo' ? 'mihomo' : '未确认'
 export const version = (v: string) => /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(v) ? v : '版本未知'
-export const compatible = (mask: number) => ['无兼容内核', 'sing-box', 'Xray', 'sing-box / Xray'][mask] ?? '兼容性未知'
+export const compatible = (mask: number) => !Number.isInteger(mask) || mask < 0 || mask >= (1 << kinds.length)
+  ? '兼容性未知' : kinds.filter((_, i) => mask & (1 << i)).map(core).join(' / ') || '无兼容内核'
 export const localName = (name: string, kind: '节点' | '配置' | '分组' | '来源') =>
   name?.startsWith(kind + ' ') && /^\d{1,6}$/.test(name.slice(kind.length + 1)) ? name : kind + '（编号未知）'
 export const protocol = (name: string) =>

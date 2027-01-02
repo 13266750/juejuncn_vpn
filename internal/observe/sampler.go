@@ -104,7 +104,7 @@ func New(generation string, revision uint64, kind engine.Kind, source Source, no
 	if now == nil {
 		now = time.Now
 	}
-	if generation == "" || revision == 0 || (kind != engine.SingBox && kind != engine.Xray) {
+	if generation == "" || revision == 0 || (kind != engine.SingBox && kind != engine.Xray && kind != engine.Mihomo) {
 		source = nil
 	}
 	return &Sampler{base: Status{Generation: generation, Revision: revision, Source: kind}, source: source, now: now}

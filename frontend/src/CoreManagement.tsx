@@ -105,7 +105,7 @@ export function CoreManagement({ m }: { m: Model }) {
   return <>
     <section className="panel block core-summary">
       <h2>托管核心</h2>
-      <p>Windows x64 仅批准 sing-box 1.14.13 和 Xray 26.12.31，均不支持启用 TUN。请手动查询官方版本，仅可安装、选用和启动已审批的发行包。</p>
+      <p>请手动查询 Windows x64 官方版本。仅可安装、选用和启动已审批的发行包。所有内核均关闭 TUN。</p>
       <p>切换版本前请先停止内核并恢复系统代理。下载完成后不会自动选择或启动。</p>
     </section>
     <Notice code={progress.error} />
@@ -118,7 +118,7 @@ export function CoreManagement({ m }: { m: Model }) {
       <span className="small">{bytes(job.doneBytes)} / {bytes(job.totalBytes)}</span>
       <Notice code={job.issue.code} /><Notice code={job.warning.code} />
     </section>}
-    <div className="managed-grid">{kinds.map(kind =>
+    <div className="managed-grid core-grid">{kinds.map(kind =>
       <CoreColumn key={kind} kind={kind} m={m} pending={pending}
         manifest={job && !job.active && job.kind === kind ? job.jobId + ':' + job.revision : ''} />)}</div>
   </>

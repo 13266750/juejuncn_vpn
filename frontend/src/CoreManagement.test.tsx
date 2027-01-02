@@ -8,17 +8,34 @@ async function pick(name: string, which = 'sing-box') {
   await act(async () => column(which).getByRole('button', { name }).click())
 }
 
-it('两核分栏独立，未主动查询时仅看本地清单', async () => {
+it('三核分栏独立，未主动查询时仅看本地清单', async () => {
   const f = fixture()
   await mount(f, '核心管理')
   expect(column().getByText('已选 1.2.3')).toBeTruthy()
   expect(column('Xray').getByText(/暂无已安装/)).toBeTruthy()
+  expect(column('mihomo').getByText(/暂无已安装/)).toBeTruthy()
   expect(f.api.CoreAvailable).not.toHaveBeenCalled()
   await pick('获取官方版本', 'Xray')
   expect(f.api.CoreAvailable).toHaveBeenCalledWith(expect.anything(), 'xray')
   expect(column('Xray').getByText('1.2.4')).toBeTruthy()
   expect(column().queryByText('1.2.4')).toBeNull()
   expect(f.api.CoreDownload).not.toHaveBeenCalled()
+})
+
+it('mihomo 从独立官方列表下载，选用时绑定自身清单修订', async () => {
+  const f = fixture()
+  await mount(f, '核心管理')
+  await pick('获取官方版本', 'mihomo')
+  await pick('下载', 'mihomo')
+  await click('确认下载')
+  expect(f.api.CoreDownload).toHaveBeenCalledWith(expect.anything(), 'mihomo', 'v1.2.4')
+  Object.assign(f.transfer, { active: false, phase: 'done', revision: 9 })
+  Object.assign(f.mihomo, { installed: [{ ...release, installedAt: '2026-03-09' }], revision: 9 })
+  await tick(900)
+  await pick('设为活动版本', 'mihomo')
+  await click('确认选用')
+  expect(f.api.CoreSetActive).toHaveBeenCalledWith(expect.anything(), 'mihomo', '1.2.4', 9)
+  expect(f.api.Start).not.toHaveBeenCalled()
 })
 
 it.each(['digest_unavailable', 'version_unverified', 'unsupported_version'])('%s 明确阻断下载', async code => {

@@ -21,9 +21,13 @@ type ManagedPlanPreview struct {
 	Observation Issue
 }
 
-// Manual-mode features exercised in docs/68. This is applied only after
+// Manual-mode features exercised in docs/71 and docs/72. Apply only after
 // checking the installed asset. New approvals need separate render evidence.
 func productionFeatures(kind engine.Kind, version string) render.Features {
+	if kind == engine.Mihomo && version == "1.19.36" {
+		return render.VMess | render.VLESS | render.Trojan | render.Shadowsocks | render.Hysteria2 |
+			render.Vision | render.WebSocket | render.TLS | render.Routing | render.Reject
+	}
 	if kind == engine.SingBox && version == "1.14.13" || kind == engine.Xray && version == "26.12.31" {
 		return render.Trojan | render.TLS | render.Routing | render.Reject
 	}
@@ -47,7 +51,7 @@ func (m *ManagedCoordinator) selected(ctx context.Context, kind engine.Kind) (re
 	}
 	for _, entry := range s.Installed {
 		if entry.Version == s.Selected && corestore.ValidVersion(s.Selected) && entry.Capabilities.Verified {
-			v := render.Version{Number: s.Selected, Capabilities: engine.Capabilities{Verified: true, Mixed: kind == engine.SingBox}}
+			v := render.Version{Number: s.Selected, Capabilities: engine.Capabilities{Verified: true, Mixed: kind == engine.SingBox || kind == engine.Mihomo}}
 			v.Capabilities.TUN = kind == engine.SingBox && entry.Capabilities.TUN
 			if m.opts.Features != nil {
 				v.Features = m.opts.Features(kind, s.Selected)
@@ -69,16 +73,18 @@ func (m *ManagedCoordinator) resolve(ctx context.Context, s catalog.Snapshot, ki
 		return render.Plan{}, render.Summary{}, managedStorageIssue(err)
 	}
 	o := render.Options{Mode: render.Manual, Kind: kind, UDPAvailable: m.opts.UDPAvailable}
-	var p Issue
-	if kind != catalog.Xray {
-		if o.SingBox, p = m.selected(ctx, engine.SingBox); p.Code != "" {
+	for _, candidate := range []struct {
+		kind    engine.Kind
+		version *render.Version
+	}{{engine.SingBox, &o.SingBox}, {engine.Xray, &o.Xray}, {engine.Mihomo, &o.Mihomo}} {
+		if kind != "" && kind != catalog.Auto && kind != string(candidate.kind) {
+			continue
+		}
+		v, p := m.selected(ctx, candidate.kind)
+		if p.Code != "" {
 			return render.Plan{}, render.Summary{}, p
 		}
-	}
-	if kind != catalog.SingBox {
-		if o.Xray, p = m.selected(ctx, engine.Xray); p.Code != "" {
-			return render.Plan{}, render.Summary{}, p
-		}
+		*candidate.version = v
 	}
 	// Resolve the mandatory plan first. Optional telemetry must never
 	// influence core selection or make an otherwise usable plan fail.
@@ -340,11 +346,18 @@ func (m *ManagedCoordinator) launchManaged(ctx context.Context, s catalog.Snapsh
 	if p.Code != "" {
 		return managedIssue(string(p.Code))
 	}
-	socks := input.Ports.SOCKS
-	if input.Kind == engine.SingBox {
-		socks = input.Ports.HTTP
+	var httpPort, socksPort uint16
+	for _, listener := range plan.Summary().Listeners {
+		switch listener.Purpose {
+		case engine.Mixed:
+			httpPort, socksPort = listener.Port, listener.Port
+		case engine.HTTP:
+			httpPort = listener.Port
+		case engine.SOCKS:
+			socksPort = listener.Port
+		}
 	}
-	if !matchesReady(v, target) || int(v.Evidence.HTTP) != input.Ports.HTTP || int(v.Evidence.SOCKS) != socks {
+	if !matchesReady(v, target) || v.Evidence.HTTP != httpPort || v.Evidence.SOCKS != socksPort {
 		return managedIssue("probe_timeout")
 	}
 	http, nodes, source := m.runServices(s, plan, v)

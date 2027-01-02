@@ -237,7 +237,7 @@ func beforeWrite(ctx context.Context, root *os.Root, k Kind) (manifest, Issue) {
 func (r *Registry) Recover(ctx context.Context) Issue {
 	// A first start, including a legacy-only installation, is read-only.
 	found := false
-	for _, k := range []Kind{SingBox, Xray} {
+	for _, k := range managedKinds() {
 		root, i := r.open(k, false)
 		if i.Code != "" {
 			return i
@@ -253,7 +253,7 @@ func (r *Registry) Recover(ctx context.Context) Issue {
 	return r.write(SingBox, func(_ *os.Root) Issue {
 		r.manager.snapshot.Lock()
 		defer r.manager.snapshot.Unlock()
-		for _, k := range []Kind{SingBox, Xray} {
+		for _, k := range managedKinds() {
 			root, i := r.open(k, false)
 			if i.Code != "" {
 				return i

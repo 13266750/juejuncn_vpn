@@ -186,9 +186,14 @@ func TestCommonAndExclusiveProtocols(t *testing.T) {
 		t.Fatal("vision choice")
 	}
 	p.Routes.Rules = []catalog.Rule{{Match: "domain", Value: "test.example", Target: p.Nodes[2].ID}}
+	if summary, e := Recommend(s, o); e == nil || e.Code != "version_unverified" || summary.Kind != catalog.Mihomo || summary.Compatible != catalog.Meta {
+		t.Fatal("expected a verified mihomo release for both protocols")
+	}
+	o.Kind = catalog.Xray
 	if _, e := Build(s, o); e == nil || e.Code != "engine_conflict" || e.Index != 1 || e.Section != "rule" {
 		t.Fatal("intersection")
 	}
+	o.Kind = catalog.Auto
 	p.Routes.Rules = nil
 	p.Groups[0].Selected = p.Nodes[2].ID
 	if build(t, s, o).Summary().Kind != catalog.SingBox {

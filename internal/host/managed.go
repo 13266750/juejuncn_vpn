@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,6 +17,13 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/observe"
 	"github.com/13266750/juejuncn_vpn/internal/render"
 )
+
+// LocalUDPAvailable checks local datagram support without sending a packet.
+// It makes no claim about remote reachability.
+func LocalUDPAvailable() bool {
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	return err == nil && conn.Close() == nil
+}
 
 // ManagedOptions is a trusted Go dependency bundle, never a binding. Fetch
 // receives only a stored source and must enforce the HTTPS transport policy.

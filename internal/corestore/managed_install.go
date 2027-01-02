@@ -134,7 +134,7 @@ func (r *Registry) Install(ctx context.Context, o Offer, progress func(Progress)
 }
 
 type SelectionGate struct {
-	// Ready must include host exclusivity, both engines stopped, proxy restored,
+	// Ready must include host exclusivity, all engines stopped, proxy restored,
 	// TUN cleaned up and no pending write or recovery transaction.
 	Ready          func() bool
 	InspectVersion func(context.Context, Program) Issue

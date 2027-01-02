@@ -39,7 +39,7 @@ func (r *Registry) open(k Kind, create bool) (*os.Root, Issue) {
 	return root, storage(err)
 }
 
-// Take both locks in fixed order, even for a single-kind write. Unlike
+// Take all core locks in fixed order, even for a single-kind write. Unlike
 // a session-scoped UI lock this also serializes different Windows sessions.
 func (r *Registry) write(k Kind, work func(*os.Root) Issue) Issue {
 	if _, ok := provider(k); !ok {
@@ -50,7 +50,7 @@ func (r *Registry) write(k Kind, work func(*os.Root) Issue) Issue {
 	}
 	defer r.manager.writer.Unlock()
 	var target *os.Root
-	for _, kind := range []Kind{SingBox, Xray} {
+	for _, kind := range managedKinds() {
 		root, i := r.open(kind, true)
 		if i.Code != "" {
 			return i

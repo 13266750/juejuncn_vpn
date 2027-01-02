@@ -109,13 +109,16 @@ func (b *fakeBackend) launch(ctx context.Context, cmd command) (process, Code) {
 		if b.plan.Kind == Xray {
 			text = "Xray " + b.plan.Version + " (fixture)"
 		}
+		if b.plan.Kind == Mihomo {
+			text = "Mihomo Meta v" + b.plan.Version + " windows amd64 with fixture"
+		}
 		if b.badVersion {
 			text = "version unknown"
 		}
 		cmd.stdout.Write([]byte(text + "\r\n"))
 	}
 	cmd.stderr.Write([]byte("synthetic-private-marker\n"))
-	if len(cmd.args) == 3 && cmd.args[0] == "run" {
+	if len(cmd.args) == 3 && cmd.args[0] == "run" || len(cmd.args) == 4 && cmd.args[0] == "-d" {
 		b.active = p
 		b.began = time.Now()
 	} else if n != b.stuck {

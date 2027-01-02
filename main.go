@@ -104,7 +104,7 @@ func run() error {
 			return "", local.ErrUnsafe
 		}
 	}
-	coordinator, problem := host.OpenManaged(dirs, registry, host.ManagedOptions{ChooseArchive: chooseArchive})
+	coordinator, problem := host.OpenManaged(dirs, registry, host.ManagedOptions{ChooseArchive: chooseArchive, UDPAvailable: host.LocalUDPAvailable()})
 	switch problem.Code {
 	case "":
 	case "busy":

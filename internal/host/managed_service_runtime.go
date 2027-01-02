@@ -74,7 +74,7 @@ func safeVersion(v string) string {
 	return ""
 }
 func safeKind(k engine.Kind) string {
-	if k == engine.SingBox || k == engine.Xray {
+	if k == engine.SingBox || k == engine.Xray || k == engine.Mihomo {
 		return string(k)
 	}
 	return ""

@@ -18,11 +18,39 @@ describe('托管入口与生命周期', () => {
     await act(async () => read.resolve(reply({ generation: 'first', requestId: 0 }, f.view)))
     expect(button('启动').disabled).toBe(true)
     await click('前往核心管理')
-    expect(screen.getAllByText(/暂无已安装版本/)).toHaveLength(2)
+    expect(screen.getAllByText(/暂无已安装版本/)).toHaveLength(3)
     await click('首页')
     await click('导入或选择配置')
     expect(screen.getByText(/暂无配置/)).toBeTruthy()
     expect(f.api.CoreAvailable).not.toHaveBeenCalled()
+  })
+
+  it('mihomo 只使用本核已选版本，确认后启动并可停止', async () => {
+    const f = fixture()
+    await mount(f)
+    fireEvent.change(screen.getByLabelText('计划内核'), { target: { value: 'mihomo' } })
+    expect(button('启动').disabled).toBe(true)
+    Object.assign(f.mihomo, { selected: '1.2.3', installed: f.local.installed })
+    await click('核心管理')
+    await click('首页')
+    fireEvent.change(screen.getByLabelText('计划内核'), { target: { value: 'mihomo' } })
+    f.api.PreviewApply.mockImplementationOnce(async (r, kind) => reply(r, {
+      id: 'meta', revision: f.view.revision, expiresAt: new Date(Date.now() + 60000).toISOString(), kind,
+      profileId: 'p', version: '1.2.3', compatible: 7, nodes: 1, rules: 0, http: 2082, socks: 2082,
+      observe: false, observation: issue(''), disconnect: false, impact: '',
+    }))
+    f.api.Start.mockImplementationOnce(async r => {
+      Object.assign(f.view, running, { kind: 'mihomo', generation: 'meta-run', http: 2082, socks: 2082 })
+      return reply(r, true)
+    })
+    await click('启动')
+    expect(f.api.PreviewApply).toHaveBeenCalledWith(expect.anything(), 'mihomo')
+    expect(screen.getByRole('dialog').textContent).toContain('sing-box / Xray / mihomo')
+    await click('确认启动')
+    expect(f.api.Start).toHaveBeenCalledWith(expect.anything(), 'meta')
+    expect(screen.getAllByText('127.0.0.1:2082')).toHaveLength(2)
+    await click('停止')
+    expect(f.api.Stop).toHaveBeenCalledWith(expect.objectContaining({ generation: 'meta-run' }))
   })
 
   it('离线不显示内部异常，重试首读成功', async () => {
