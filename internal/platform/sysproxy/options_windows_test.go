@@ -1,31 +1,36 @@
 package sysproxy
 
 import (
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 	"os"
 	"runtime"
 	"slices"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 type policySimulation struct {
-	perUser uint64
-	kind    uint32
-	denied  bool
-	name    string
+	name   string
+	value  uint64
+	kind   uint32
+	denied bool
 }
 
-func (k policySimulation) GetIntegerValue(string) (uint64, uint32, error) {
+func (k policySimulation) GetIntegerValue(name string) (uint64, uint32, error) {
 	if k.denied {
 		return 0, 0, os.ErrPermission
 	}
-	if k.kind == 0 {
+	if k.name != name {
 		return 0, 0, registry.ErrNotExist
 	}
-	return k.perUser, k.kind, nil
+	if k.kind != registry.DWORD && k.kind != registry.QWORD {
+		return 0, k.kind, registry.ErrUnexpectedType
+	}
+	return k.value, k.kind, nil
 }
+
 func (k policySimulation) GetValue(n string, _ []byte) (int, uint32, error) {
 	if k.denied {
 		return 0, 0, os.ErrPermission
@@ -37,16 +42,50 @@ func (k policySimulation) GetValue(n string, _ []byte) (int, uint32, error) {
 }
 
 func TestWindowsPolicy(t *testing.T) {
-	if keyLocked(policySimulation{}, true) || keyLocked(policySimulation{}, false) || keyLocked(policySimulation{perUser: 1, kind: registry.DWORD}, true) {
+	const perUser = "ProxySettingsPerUser"
+	if keyLocked(policySimulation{}, true) || keyLocked(policySimulation{}, false) || keyLocked(policySimulation{name: perUser, value: 1, kind: registry.DWORD}, true) {
 		t.Fatal("per-user or unset")
 	}
-	for _, k := range []policySimulation{{denied: true}, {kind: registry.DWORD}, {kind: registry.QWORD, perUser: 1}, {name: "ProxyServer"}, {name: "AutoDetect"}, {name: "ProxyEnable"}} {
+	for _, k := range []policySimulation{
+		{denied: true}, {name: perUser, kind: registry.DWORD}, {name: perUser, kind: registry.QWORD, value: 1},
+		{name: "ProxyServer"}, {name: "AutoDetect"}, {name: "ProxyEnable"}, {name: "ProxyOverride"}, {name: "AutoConfigURL"},
+	} {
 		if !keyLocked(k, true) {
 			t.Fatal("missed policy")
 		}
 	}
-	if !keyLocked(policySimulation{name: "Proxy"}, false) {
-		t.Fatal("control panel restriction")
+	for _, name := range []string{"Proxy", "AutoConfig", "ConnectionsTab"} {
+		if keyLocked(policySimulation{name: name, kind: registry.DWORD}, false) {
+			t.Fatal("disabled restriction", name)
+		}
+		for _, k := range []policySimulation{{name: name, kind: registry.SZ}, {name: name, kind: registry.DWORD, value: 1},
+			{name: name, kind: registry.QWORD}, {denied: true}} {
+			if !keyLocked(k, false) {
+				t.Fatal("missed control panel restriction", name)
+			}
+		}
+	}
+}
+
+func TestWindowsStoredPAC(t *testing.T) {
+	for _, tc := range []struct {
+		n     int
+		kind  uint32
+		first [2]byte
+		err   error
+		want  Code
+	}{
+		{0, 0, [2]byte{}, registry.ErrNotExist, ""},
+		{0, registry.SZ, [2]byte{}, nil, ""},
+		{2, registry.SZ, [2]byte{}, nil, ""},
+		{2, registry.EXPAND_SZ, [2]byte{'x'}, nil, PACConfigured},
+		{48, registry.SZ, [2]byte{}, registry.ErrShortBuffer, PACConfigured},
+		{2, registry.BINARY, [2]byte{}, nil, ReadFailed},
+		{0, 0, [2]byte{}, os.ErrPermission, ReadFailed},
+	} {
+		if got := storedPAC(tc.n, tc.kind, tc.first, tc.err); got != tc.want {
+			t.Fatalf("stored PAC guard: got %s, want %s", got, tc.want)
+		}
 	}
 }
 

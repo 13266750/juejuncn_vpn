@@ -82,6 +82,29 @@ it('代理目标不匹配时禁止确认并隐藏原始地址', async () => {
   expect(f.api.CancelPreview).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['pac_configured', '已配置自动代理脚本（PAC），请核对系统设置。'],
+  ['policy_locked', '管理策略禁止修改系统代理，请联系管理员。'],
+])('系统代理显示 %s 的本地原因，拒绝期间没有接管或恢复入口', async (code, reason) => {
+  const f = fixture(running)
+  f.api.ProxyStatus.mockImplementationOnce(async r => {
+    const result = reply(r, { ...f.proxy, external: code === 'pac_configured' }, code)
+    result.issue.hint = 'private-marker'
+    return result
+  })
+  await mount(f, '设置')
+  expect(screen.getByText('无法接管，已保留原设置')).toBeTruthy()
+  expect(screen.getByText(reason + ' · ' + code)).toBeTruthy()
+  expect(document.body.textContent).not.toContain('private-marker')
+  expect(button('预览接管').disabled).toBe(true)
+  expect(button('恢复系统代理').disabled).toBe(true)
+  await tick(8000)
+  expect(button('预览接管').disabled).toBe(false)
+  expect(f.api.ProxyPreview).not.toHaveBeenCalled()
+  expect(f.api.ProxyTakeover).not.toHaveBeenCalled()
+  expect(f.api.ProxyRestore).not.toHaveBeenCalled()
+})
+
 it('外部代理与过期入口均不能接管', async () => {
   const f = fixture(running)
   f.proxy.external = true

@@ -31,8 +31,8 @@ const (
 )
 
 var hints = map[Code]string{
-	PolicyLocked:        "系统策略限制了代理设置，请联系管理员。",
-	PACConfigured:       "已配置自动代理脚本，请在系统设置中核对。",
+	PolicyLocked:        "管理策略禁止修改系统代理，请联系管理员。",
+	PACConfigured:       "已配置自动代理脚本（PAC），请核对系统设置。",
 	UnsupportedAutoAuth: "检测到自动发现或认证代理，请手动设置。",
 	Irreversible:        "当前代理设置无法完整恢复，请手动设置。",
 	NoSession:           "未找到可操作的桌面会话，请在当前用户桌面手动设置。",
@@ -107,6 +107,8 @@ type backend interface {
 	kind() string
 	services() ([]string, Code)
 	read(services []string) (snapshot, Code)
+	// PACConfigured and PolicyLocked from write are preflight refusals only.
+	// Once a native write has been attempted, report a write failure instead.
 	write(step change) Code
 }
 

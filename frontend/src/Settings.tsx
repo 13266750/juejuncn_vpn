@@ -52,16 +52,17 @@ function Proxy({ m }: { m: Model }) {
     (!services.length && data?.scope !== 'network_service' || selection.length > 0)
   const pending = v.proxyWarning.code || v.recovery.code === 'proxy_recovery_required' || data?.pending
   const owned = v.proxyActive || data?.active
+  const refused = status.error === 'pac_configured' || status.error === 'policy_locked'
   const external = data?.external || status.error === 'external_change' || status.error === 'external_proxy'
   const canRestore = !!(pending || owned)
   const disabled = m.disabled || !status.data || !allowed || !ready(v) || v.mode === 'tun' ||
     !!(pending || owned || external || data?.warning.code)
   return <section className="panel block">
     <h2><Network aria-hidden />系统代理</h2>
-    <strong role="status">{pending ? '待恢复，请保留原入口' : external ? '检测到外部代理或外部改动'
+    <strong role="status">{pending ? '待恢复，请保留原入口' : refused ? '无法接管，已保留原设置' : external ? '检测到外部代理或外部改动'
       : owned ? '本应用已接管' : status.loading ? '正在检查系统代理…' : status.error ? '状态待核对' : '未接管'}</strong>
     <Notice code={status.error || data?.warning.code} />
-    {external && <p>不会覆盖外部设置，请先在系统中核对。</p>}
+    {external && !refused && <p>不会覆盖外部设置，请先在系统中核对。</p>}
     {data && <p>{scopeName(data.scope)}{data.hasBypass ? ' · 已设置绕过列表' : ''}
       {data.host === '127.0.0.1' && port(data.port) && data.active && ' · 127.0.0.1:' + data.port}</p>}
     {!!services.length && <fieldset disabled={!!(m.blocked || owned || pending)}><legend>作用服务（最多 8 个）</legend>

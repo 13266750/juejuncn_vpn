@@ -80,7 +80,7 @@ const hints: Record<string, string> = {
   owner_unknown: '入口归属无法确认。', listener_replaced: '入口已被替换。', unexpected_listener: '检测到计划外监听。',
   protocol_failed: '入口协议核验失败。', probe_timeout: '入口核验超时。', process_exited: '核心意外退出。',
   stop_timeout: '停止超时，请复查运行状态。', proxy_recovery_required: '请先恢复系统代理。', cleanup_pending: '运行资源等待清理。',
-  policy_locked: '系统策略限制了此操作。', pac_configured: '已配置自动代理脚本，请核对系统设置。',
+  policy_locked: '管理策略禁止修改系统代理，请联系管理员。', pac_configured: '已配置自动代理脚本（PAC），请核对系统设置。',
   auto_detect_or_auth_unsupported: '无法接管自动发现或认证代理。', irreversible_state: '无法完整恢复原设置。',
   no_session: '当前桌面会话不可用。', invalid_target: '请核对入口和所选服务。', read_failed: '读取系统设置失败。',
   write_failed: '写入系统设置失败。', readback_failed: '系统设置回读不一致。', restore_failed: '系统代理恢复失败，请保留记录并重试。',

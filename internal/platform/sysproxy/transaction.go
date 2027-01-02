@@ -80,6 +80,13 @@ func (m *Manager) TakeoverChecked(p Plan, check func() bool) (State, Issue) {
 	return m.takeover(p, check)
 }
 
+func (m *Manager) refusedBeforeWrite(r *record, cause Code) (State, Issue) {
+	if err := m.store.clear(r.ID); err != "" {
+		return r.view(), problem(err, true)
+	}
+	return State{}, problem(cause, false)
+}
+
 func (m *Manager) takeover(p Plan, check func() bool) (State, Issue) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -146,10 +153,7 @@ func (m *Manager) takeover(p Plan, check func() bool) (State, Issue) {
 			}
 			// A stale preview before the first write conveys no ownership at all.
 			if r.Forward == 0 {
-				if err := m.store.clear(r.ID); err != "" {
-					return r.view(), problem(err, true)
-				}
-				return State{}, problem(c, false)
+				return m.refusedBeforeWrite(r, c)
 			}
 			if c == ReadFailed {
 				return m.rollback(r, c)
@@ -166,6 +170,11 @@ func (m *Manager) takeover(p Plan, check func() bool) (State, Issue) {
 			return r.view(), problem(c, true)
 		}
 		code := m.os.write(step)
+		// The platform can still refuse at its final guard. Do not run
+		// rollback against a setting that belongs entirely to another writer.
+		if r.Forward == 0 && (code == PACConfigured || code == PolicyLocked) {
+			return m.refusedBeforeWrite(r, code)
+		}
 		cur, c = m.current(r)
 		expected = expected.with(step)
 		if code != "" {

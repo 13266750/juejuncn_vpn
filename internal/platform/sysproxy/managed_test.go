@@ -97,3 +97,44 @@ func TestManagedCheckedTakeover(t *testing.T) {
 		}
 	})
 }
+
+func TestManagedProxyRefusalBoundaries(t *testing.T) {
+	for _, reason := range []Code{PACConfigured, PolicyLocked} {
+		t.Run(string(reason), func(t *testing.T) {
+			m, f, log, target := fixture(win)
+			plan := mustPlan(t, m, target)
+			deny := func(int) Code { return reason }
+			f.onRead = deny
+			if _, i := m.TakeoverChecked(plan, func() bool { return true }); i.Code != reason || i.ConfirmExit || log.saves != 0 || len(f.writes) != 0 {
+				t.Fatal("guard changed before confirmation")
+			}
+			f.onRead = nil
+			if _, i := m.TakeoverChecked(plan, func() bool {
+				f.onRead = deny
+				return true
+			}); i.Code != reason || i.ConfirmExit || log.r != nil || len(f.writes) != 0 {
+				t.Fatal("guard changed after journal preparation")
+			}
+			f.onRead = nil
+			f.onWrite = func(int) Code {
+				// Simulate an external change at the backend's final guard.
+				// A rollback must not claim even a matching external endpoint.
+				f.s, _ = build(plan.before, target)
+				return reason
+			}
+			if _, i := m.TakeoverChecked(plan, func() bool { return true }); i.Code != reason || i.ConfirmExit ||
+				log.r != nil || len(f.writes) != 1 || f.s.same(plan.before) {
+				t.Fatal("refusal rolled back unowned settings or left a recovery obligation")
+			}
+			f.s, f.onWrite = plan.before, nil
+			take(t, m, target)
+			writes := len(f.writes)
+			f.onRead = deny
+			if v, i := m.Restore(); i.Code != reason || !i.ConfirmExit || !v.Pending || log.r == nil || len(f.writes) != writes {
+				t.Fatal("blocked recovery overwrote settings or lost its journal")
+			}
+			f.onRead = nil
+			reset(t, m, f, log, plan.before)
+		})
+	}
+}

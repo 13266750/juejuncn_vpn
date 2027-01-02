@@ -97,20 +97,68 @@ type policyKey interface {
 }
 
 func keyLocked(k policyKey, settings bool) bool {
-	names := []string{"Proxy", "AutoConfig", "ConnectionsTab"}
-	if settings {
-		v, kind, err := k.GetIntegerValue("ProxySettingsPerUser")
-		if !errors.Is(err, registry.ErrNotExist) && (err != nil || kind != registry.DWORD || v != 1) {
-			return true
+	if !settings {
+		// Control Panel values are restrictions. A disabled restriction is
+		// different from a policy that prescribes an actual proxy setting.
+		for _, name := range []string{"Proxy", "AutoConfig", "ConnectionsTab"} {
+			if !policyAllows(k, name, 0) {
+				return true
+			}
 		}
-		names = []string{"ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL", "AutoDetect"}
+		return false
 	}
-	for _, n := range names {
+	if !policyAllows(k, "ProxySettingsPerUser", 1) {
+		return true
+	}
+	for _, n := range []string{"ProxyEnable", "ProxyServer", "ProxyOverride", "AutoConfigURL", "AutoDetect"} {
 		if _, _, err := k.GetValue(n, nil); !errors.Is(err, registry.ErrNotExist) {
 			return true
 		}
 	}
 	return false
+}
+
+func policyAllows(k policyKey, name string, allowed uint64) bool {
+	v, kind, err := k.GetIntegerValue(name)
+	return errors.Is(err, registry.ErrNotExist) || err == nil && kind == registry.DWORD && v == allowed
+}
+
+const userInternetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+
+// A script saved by another settings writer can exist before WinINet's
+// connection flags or cached options reflect it. Never copy its URL into a
+// snapshot, even when the script is currently disabled.
+func registryGuard() Code {
+	if policyLocked() {
+		return PolicyLocked
+	}
+	k, err := registry.OpenKey(registry.CURRENT_USER, userInternetSettings, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return ReadFailed
+	}
+	defer k.Close()
+	var first [2]byte // sufficient for an empty UTF-16 string
+	n, kind, err := k.GetValue("AutoConfigURL", first[:])
+	return storedPAC(n, kind, first, err)
+}
+
+func storedPAC(n int, kind uint32, first [2]byte, err error) Code {
+	if errors.Is(err, registry.ErrNotExist) {
+		return ""
+	}
+	if errors.Is(err, registry.ErrShortBuffer) {
+		return PACConfigured
+	}
+	if err != nil || kind != registry.SZ && kind != registry.EXPAND_SZ || n%2 != 0 {
+		return ReadFailed
+	}
+	if n > 2 || first != [2]byte{} {
+		return PACConfigured
+	}
+	return ""
 }
 
 func winOwner() ([16]byte, Code) {
@@ -129,8 +177,8 @@ func (winBackend) read(_ []string) (snapshot, Code) {
 		return s, c
 	}
 	s.Owner = owner
-	if policyLocked() {
-		return s, PolicyLocked
+	if c := registryGuard(); c != "" {
+		return s, c
 	}
 	opts := []option{{key: flagsUI}, {key: connFlags}, {key: proxyServer}, {key: proxyBypass}, {key: autoURL}, {key: discoveryFlags}}
 	list := newList(opts)
@@ -180,8 +228,8 @@ func winFlags(ui, flags, auto uint32, pac bool) Code {
 }
 
 func (winBackend) write(ch change) Code {
-	if policyLocked() {
-		return PolicyLocked
+	if c := registryGuard(); c != "" {
+		return c
 	}
 	if setOption.Find() != nil {
 		return UnsupportedPlatform
