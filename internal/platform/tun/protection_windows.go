@@ -13,8 +13,17 @@ import (
 // The ordinary private-storage ACL permits the current user to write.
 // That user may also have an unelevated session, so it is not sufficient here.
 func (n Native) protected(ctx context.Context, exe string, check func(string, bool) bool) bool {
-	if !check(exe, false) || n.ManagedRoot == "" || n.CheckCore == nil ||
-		!n.CheckCore(ctx, func(file string) bool { return check(file, false) }) {
+	if ctx.Err() != nil || !check(exe, false) || n.ManagedRoot == "" || n.CheckCore == nil {
+		return false
+	}
+	// A successful callback without any files is not a pinned inventory.
+	// Do not let a caller ignore a rejected dependency either.
+	seen, valid := false, true
+	if !n.CheckCore(ctx, func(file string) bool {
+		seen = true
+		valid = valid && file != "" && check(file, false)
+		return valid
+	}) || !seen || !valid {
 		return false
 	}
 	// Existing configuration and the directories used for the next attempt
@@ -39,6 +48,7 @@ type pathProtection uint8
 
 const (
 	pathUnverified pathProtection = iota
+	pathMissing
 	pathMultipleLinks
 	pathProtected
 )
@@ -86,6 +96,9 @@ func protectedEntry(path string, dir, root bool) pathProtection {
 	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err == windows.ERROR_FILE_NOT_FOUND || err == windows.ERROR_PATH_NOT_FOUND {
+		return pathMissing
+	}
 	if err != nil {
 		return pathUnverified
 	}
@@ -96,19 +109,23 @@ func protectedEntry(path string, dir, root bool) pathProtection {
 		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != dir {
 		return pathUnverified
 	}
-	// Keep the single-link requirement for every file. Report the specific
-	// refusal from this handle without opening or enumerating any other name.
+	// Generic path checks always require one link. Only the SCM driver
+	// inspector can independently verify a specific pair of names.
 	if !dir && info.NumberOfLinks != 1 {
 		if info.NumberOfLinks > 1 {
 			return pathMultipleLinks
 		}
 		return pathUnverified
 	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil || !protectedACL(sd, root) {
+	if !protectedHandle(h, root) {
 		return pathUnverified
 	}
 	return pathProtected
+}
+
+func protectedHandle(h windows.Handle, root bool) bool {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	return err == nil && sd != nil && sd.IsValid() && protectedACL(sd, root)
 }
 
 func privileged(sid *windows.SID) bool {

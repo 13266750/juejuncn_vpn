@@ -51,6 +51,17 @@ func TestProtectedEvidence(t *testing.T) {
 			t.Error("replaceable resource or missing positive control")
 		}
 	}
+	for _, files := range [][]string{nil, {""}, {"rejected", "core"}} {
+		n.CheckCore = func(ctx context.Context, check func(string) bool) bool {
+			for _, file := range files {
+				check(file)
+			}
+			return true
+		}
+		if n.protected(t.Context(), "host", func(path string, dir bool) bool { return path != "rejected" }) {
+			t.Error("accepted incomplete core inventory")
+		}
+	}
 }
 
 func TestDriverImageEvidence(t *testing.T) {
@@ -105,6 +116,7 @@ func TestDriverState(t *testing.T) {
 		{kernel, running, kernel, image, windows.ERROR_ACCESS_DENIED, pathProtected, DriverUnknown},
 		{kernel, running, kernel, "", nil, pathProtected, DriverUntrusted},
 		{kernel, running, kernel, image, nil, pathUnverified, DriverUntrusted},
+		{kernel, running, kernel, image, nil, pathMissing, DriverUntrusted},
 		{kernel, running, kernel, image, nil, pathMultipleLinks, DriverSharedImage},
 		{kernel, running, kernel, image, nil, pathProtection(255), DriverUntrusted},
 	} {
@@ -115,8 +127,8 @@ func TestDriverState(t *testing.T) {
 			}
 			return mgr.Config{ServiceType: tc.configKind, BinaryPathName: tc.path}, tc.queryErr
 		}
-		check := func(p string, dir bool) pathProtection {
-			if p != `C:\Windows\System32\drivers\wintun.sys` || dir {
+		check := func(systemRoot, p string) pathProtection {
+			if systemRoot != root || p != `C:\Windows\System32\drivers\wintun.sys` {
 				t.Fatal("unexpected driver image path")
 			}
 			return tc.protection

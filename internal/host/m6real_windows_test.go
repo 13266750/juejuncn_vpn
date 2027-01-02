@@ -94,7 +94,7 @@ func TestM6Gate(t *testing.T) {
 			want = "tun_unprotected" // standalone probe has no pinned managed inputs
 		}
 	}
-	if s.Elevated != (s.Driver != "") || s.Protected || s.OwnershipReady || s.Owner != "" ||
+	if s.Elevated != (s.Driver != "") || s.Protected || s.OwnershipReady || s.Owner != "" || s.CreatorGeneration != "" ||
 		s.Proven != (tun.Objects{}) || s.Traffic != (tun.TrafficProof{}) || p.Code != want || p.Hint == "" {
 		t.Fatal("M6 GATE FAIL result")
 	}

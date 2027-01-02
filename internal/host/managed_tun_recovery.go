@@ -97,7 +97,7 @@ func (m *ManagedCoordinator) verifyTun(j *managedJob, plan *managedTunPlan) Issu
 		return p
 	}
 	net, err := m.platform.tun.Inspect(j.ctx, plan.target, v.Generation)
-	if err != nil || !net.Proves(r.Operation, net.Present) {
+	if err != nil || !net.ProvesCreation(r.Operation, v.Generation) {
 		return managedIssue("tun_owner_unknown")
 	}
 	if r.target() != plan.target || net.Baseline != r.Baseline {
@@ -161,9 +161,10 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 	ctx := context.Background()
 	adapter := m.platform.tun
 	v, err := adapter.Inspect(ctx, r.target(), "")
-	// A live traffic attestation after stop contradicts the idle check.
+	// Live generation evidence after stop contradicts the idle check.
 	// Do not touch an interface until the platform can reconcile it.
-	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() || v.Traffic != (tun.TrafficProof{}) {
+	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() ||
+		v.CreatorGeneration != "" || v.Traffic != (tun.TrafficProof{}) {
 		return m.tunPending()
 	}
 	if v.Present != (tun.Objects{}) {
@@ -177,7 +178,8 @@ func (m *ManagedCoordinator) cleanTun(run *managedRun, explicit bool) Issue {
 		v, err = adapter.Inspect(ctx, r.target(), "")
 	}
 	if err != nil || !v.OwnershipReady || v.Baseline != r.Baseline || v.Conflict() ||
-		v.Present != (tun.Objects{}) || v.Proven != (tun.Objects{}) || v.Owner != "" || v.Traffic != (tun.TrafficProof{}) {
+		v.Present != (tun.Objects{}) || v.Proven != (tun.Objects{}) || v.Owner != "" ||
+		v.CreatorGeneration != "" || v.Traffic != (tun.TrafficProof{}) {
 		return m.tunPending()
 	}
 	if _, _, p = m.readTun(); p.Code != "" {

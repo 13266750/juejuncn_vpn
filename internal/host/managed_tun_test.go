@@ -32,6 +32,7 @@ func (r *tunRegistry) Installed(ctx context.Context, k engine.Kind) (corestore.S
 
 type tunFake struct {
 	state                          tun.Snapshot
+	creator                        string
 	traffic                        tun.TrafficProof
 	changeTraffic                  func(*tun.TrafficProof)
 	failRead, failRemove, noEffect bool
@@ -59,6 +60,7 @@ func (f *tunFake) Inspect(_ context.Context, target tun.Target, gen string) (tun
 	}
 	s := f.state
 	if gen != "" {
+		s.CreatorGeneration = f.creator
 		s.Traffic = f.traffic
 		if f.changeTraffic != nil {
 			f.changeTraffic(&s.Traffic)
@@ -104,6 +106,7 @@ func (e *tunCore) Start(ctx context.Context, p engine.Plan) engine.Problem {
 		e.view.Capabilities.TUN = p.Kind == engine.SingBox && (!p.TUN || !e.denied)
 		e.mu.Unlock()
 		if p.TUN && !e.noProof && !e.denied {
+			e.network.creator = e.Snapshot().Generation
 			e.network.state.Proven = testObjects()
 			e.network.state.Present, e.network.state.Owner = testObjects(), record.Operation
 			e.network.traffic = tun.TrafficProof{Generation: e.Snapshot().Generation, Objects: testObjects(), IPv4: true, IPv6: true}
@@ -168,6 +171,7 @@ func TestManagedTunGate(t *testing.T) {
 		{"no ownership source", "tun_owner_unknown", func(h *tunHarness) { h.net.state.OwnershipReady = false }},
 		{"occupied", "tun_conflict", func(h *tunHarness) { h.net.state.Present.Interface = 1 }},
 		{"stale traffic", "tun_conflict", func(h *tunHarness) { h.net.state.Traffic.IPv6 = true }},
+		{"stale creator", "tun_conflict", func(h *tunHarness) { h.net.state.CreatorGeneration = "previous" }},
 		{"other tunnel", "tun_conflict", func(h *tunHarness) { h.net.state.OtherTun = true }},
 		{"route", "tun_conflict", func(h *tunHarness) { h.net.state.RouteConflict = true }},
 		{"DNS", "tun_conflict", func(h *tunHarness) { h.net.state.DNSConflict = true }},

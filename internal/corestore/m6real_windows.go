@@ -41,6 +41,17 @@ func (vm *M1VM) M6Install(ctx context.Context, k Kind) (string, Issue) {
 	return v, i
 }
 
+// M75Registry uses the shipping approvals, release list and tag recheck.
+// Only the exact ZIP transport is local to this tagged guest fixture.
+func (m *Manager) M75Registry() *Registry {
+	r := m.Managed()
+	if os.Getenv("M75_REAL") == "protected-vm" {
+		p, _ := provider(SingBox)
+		r.assets.Transport = m6Zip{p.download("1.14.13"), filepath.Join(filepath.Dir(m.dir), "core.zip")}
+	}
+	return r
+}
+
 type m6Zip struct{ url, file string }
 
 func (z m6Zip) RoundTrip(r *http.Request) (*http.Response, error) {

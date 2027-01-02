@@ -23,6 +23,7 @@ func TestManagedTunResidualBarrier(t *testing.T) {
 		{"unowned", func(f *tunFake) { f.state.Owner = "" }, 0},
 		{"lost witness", func(f *tunFake) { f.state.OwnershipReady = false }, 0},
 		{"traffic after stop", func(f *tunFake) { f.state.Traffic = f.traffic }, 0},
+		{"live generation after stop", func(f *tunFake) { f.state.CreatorGeneration = f.creator }, 0},
 		{"unproven interface", func(f *tunFake) { f.state.Proven.Interface = 0 }, 0},
 		{"unproven IPv4", func(f *tunFake) { f.state.Proven.IPv4 = 0 }, 0},
 		{"unproven IPv6", func(f *tunFake) { f.state.Proven.IPv6 = 0 }, 0},
@@ -79,6 +80,29 @@ func TestManagedTunResidualBarrier(t *testing.T) {
 				t.Fatal("unexpected auto-enable")
 			}
 		})
+	}
+}
+
+func TestManagedTunCreatorGeneration(t *testing.T) {
+	for _, wrong := range []string{"", "previous"} {
+		h := newTunHarness(t)
+		h.start()
+		h.net.onInspect = func() {
+			if h.net.state.Owner != "" {
+				// Keep the correct operation, objects and dual-stack traffic.
+				// None of those can repair a stale or missing creator.
+				h.net.creator = wrong
+			}
+		}
+		p := h.toggle(true)
+		assertManaged(t, p, "tun_cleanup_pending")
+		r, fi, err := readManagedRecord[tunRecord](h.tunDir, tunJournal)
+		if p.Cause != "tun_owner_unknown" || err != nil || fi == nil || r.Owned != (tun.Objects{}) ||
+			h.net.removes != 0 || !h.core.Idle() || len(h.core.starts) != 2 {
+			t.Fatal("wrong creator authorized recording, removal or restart")
+		}
+		h.net.state = testTunState()
+		assertManaged(t, h.CleanupTun(t.Context(), h.current()), "")
 	}
 }
 

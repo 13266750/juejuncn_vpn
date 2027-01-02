@@ -84,6 +84,10 @@ type Snapshot struct {
 	// Enumerating the interface, routes and DNS cannot supply such a link.
 	OwnershipReady bool
 	Proven         Objects
+	// CreatorGeneration is transient. Only an independent witness of the
+	// creator of every proven object may set it during supervised readback.
+	// Later cleanup uses the durable operation and exact recorded identities.
+	CreatorGeneration string
 	// Only set after independent ownership proof for ALL present objects.
 	// A matching interface name alone is never evidence.
 	Owner                                                string
@@ -103,9 +107,15 @@ func (s Snapshot) Proves(operation string, recorded Objects) bool {
 		s.Present == s.Proven && s.Present.SubsetOf(recorded)
 }
 
+// ProvesCreation additionally requires the creator to be this supervised
+// process. Traffic on the same interface cannot attest to its creation.
+func (s Snapshot) ProvesCreation(operation, generation string) bool {
+	return generation != "" && s.CreatorGeneration == generation && s.Proves(operation, s.Present)
+}
+
 type Adapter interface {
 	// Inspect is read only. When generation is supplied, also verify that
-	// the supervised process created the changes before returning Owner,
+	// the supervised process created the changes before returning CreatorGeneration,
 	// and separately attest to both traffic families in Traffic.
 	Inspect(ctx context.Context, target Target, generation string) (Snapshot, error)
 	// Recheck ownership, baseline and exact expected identities at the

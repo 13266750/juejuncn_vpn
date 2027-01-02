@@ -93,7 +93,8 @@ func (m *ManagedCoordinator) tunPlatform(ctx context.Context, target tun.Target,
 		return s, proxy, managedIssue("tun_baseline_unknown")
 	}
 	if enable {
-		if p = tunRequirements(s); p.Code == "" && (s.Present != (tun.Objects{}) || s.Proven != (tun.Objects{}) || s.Owner != "" || s.Traffic != (tun.TrafficProof{})) {
+		if p = tunRequirements(s); p.Code == "" && (s.Present != (tun.Objects{}) || s.Proven != (tun.Objects{}) ||
+			s.Owner != "" || s.CreatorGeneration != "" || s.Traffic != (tun.TrafficProof{})) {
 			p = managedIssue("tun_conflict")
 		}
 	}
