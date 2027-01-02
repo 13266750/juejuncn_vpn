@@ -41,12 +41,13 @@ func (o Objects) SubsetOf(p Objects) bool {
 type DriverState string
 
 const (
-	DriverUnknown   DriverState = "query_failed"
-	DriverAbsent    DriverState = "absent"
-	DriverWrongType DriverState = "wrong_type"
-	DriverInactive  DriverState = "inactive"
-	DriverUntrusted DriverState = "image_unverified"
-	DriverRunning   DriverState = "running_protected"
+	DriverUnknown     DriverState = "query_failed"
+	DriverAbsent      DriverState = "absent"
+	DriverWrongType   DriverState = "wrong_type"
+	DriverInactive    DriverState = "inactive"
+	DriverUntrusted   DriverState = "image_unverified"
+	DriverSharedImage DriverState = "image_multiple_links"
+	DriverRunning     DriverState = "running_protected"
 )
 
 // Observation is diagnostic only. An alias can be reopened by the core.

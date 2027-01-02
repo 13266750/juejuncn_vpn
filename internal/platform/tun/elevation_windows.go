@@ -53,10 +53,10 @@ func inspectDriver() DriverState {
 		return DriverUnknown
 	}
 	existing := mgr.Service{Handle: service}
-	return driverEvidence(status, existing.Config, root, protectedPath)
+	return driverEvidence(status, existing.Config, root, inspectPath)
 }
 
-func driverEvidence(status windows.SERVICE_STATUS, query func() (mgr.Config, error), root string, check func(string, bool) bool) DriverState {
+func driverEvidence(status windows.SERVICE_STATUS, query func() (mgr.Config, error), root string, check func(string, bool) pathProtection) DriverState {
 	if status.ServiceType != windows.SERVICE_KERNEL_DRIVER {
 		return DriverWrongType
 	}
@@ -71,10 +71,17 @@ func driverEvidence(status windows.SERVICE_STATUS, query func() (mgr.Config, err
 		return DriverWrongType
 	}
 	path := driverPath(root, config.BinaryPathName)
-	if path == "" || !check(path, false) {
+	if path == "" {
 		return DriverUntrusted
 	}
-	return DriverRunning
+	switch check(path, false) {
+	case pathMultipleLinks:
+		return DriverSharedImage
+	case pathProtected:
+		return DriverRunning
+	default:
+		return DriverUntrusted
+	}
 }
 
 func driverPath(root, path string) string {

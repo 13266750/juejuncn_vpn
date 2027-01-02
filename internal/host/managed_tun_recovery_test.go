@@ -195,7 +195,7 @@ func TestManagedTunLostJournal(t *testing.T) {
 }
 
 func TestManagedTunStartup(t *testing.T) {
-	for _, mode := range []string{"owned", "no proof", "already gone", "unknown absence", "foreign", "malformed"} {
+	for _, mode := range []string{"owned", "partial", "replaced DNS", "no proof", "already gone", "unknown absence", "foreign", "malformed"} {
 		t.Run(mode, func(t *testing.T) {
 			app := filepath.Join(t.TempDir(), "app")
 			dirs := local.Dirs{State: filepath.Join(app, "state"), Data: filepath.Join(app, "data")}
@@ -207,6 +207,14 @@ func TestManagedTunStartup(t *testing.T) {
 			f.state.Present, f.state.Owner = r.Owned, r.Operation
 			f.state.Proven = r.Owned
 			switch mode {
+			case "partial", "replaced DNS":
+				// A crash can leave only some objects. Even a fresh witness
+				// with the same owner cannot replace the journal's identity.
+				f.state.Present = tun.Objects{IPv4: r.Owned.IPv4, DNS: r.Owned.DNS}
+				if mode == "replaced DNS" {
+					f.state.Present.DNS++
+				}
+				f.state.Proven = f.state.Present
 			case "no proof":
 				r.Owned = tun.Objects{}
 			case "already gone", "unknown absence":
@@ -236,12 +244,22 @@ func TestManagedTunStartup(t *testing.T) {
 			assertManaged(t, p, "")
 			defer m.Close()
 			s := m.Snapshot()
-			if !m.engine.Idle() || s.Mode != "" || (f.removes != 0) != (mode == "owned") {
+			wantRemoves := 0
+			if mode == "owned" || mode == "partial" {
+				wantRemoves = 1
+			}
+			if !m.engine.Idle() || s.Mode != "" || f.removes != wantRemoves {
 				t.Fatal("unsafe startup")
 			}
-			if mode != "owned" && mode != "already gone" {
+			if wantRemoves == 0 && mode != "already gone" {
 				if s.Recovery.Code != "tun_cleanup_pending" || m.Close() == nil {
 					t.Fatal("lost recovery barrier")
+				}
+				if mode == "replaced DNS" {
+					got, fi, err := readManagedRecord[tunRecord](dirs.State, tunJournal)
+					if err != nil || fi == nil || got != r || f.removes != 0 {
+						t.Fatal("replacement changed the journal or authorized a partial removal")
+					}
 				}
 				if mode == "malformed" && writeManagedRecord(dirs.State, tunJournal, r) != nil {
 					t.Fatal("repair fixture")

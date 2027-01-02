@@ -66,6 +66,25 @@ func TestDriverImageEvidence(t *testing.T) {
 	}
 }
 
+func TestDriverImageHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	file, alias := filepath.Join(dir, "sample.sys"), filepath.Join(dir, "second.sys")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal("create test file")
+	}
+	if err := os.Link(file, alias); err != nil {
+		t.Fatal("create test hard link")
+	}
+	for _, name := range []string{file, alias} {
+		if protectedEntry(name, false, false) != pathMultipleLinks || protectedPath(name, false) {
+			t.Fatal("both names must fail the single-link check")
+		}
+	}
+	if err := os.Remove(alias); err != nil || protectedEntry(file, false, false) == pathMultipleLinks {
+		t.Fatal("stale link count")
+	}
+}
+
 func TestDriverState(t *testing.T) {
 	const root = `C:\Windows`
 	const image = `\SystemRoot\System32\drivers\wintun.sys`
@@ -75,17 +94,19 @@ func TestDriverState(t *testing.T) {
 		kind, state, configKind uint32
 		path                    string
 		queryErr                error
-		protected               bool
+		protection              pathProtection
 		want                    DriverState
 	}{
-		{kernel, running, kernel, image, nil, true, DriverRunning},
-		{kernel, windows.SERVICE_STOPPED, kernel, image, nil, true, DriverInactive},
-		{kernel, windows.SERVICE_START_PENDING, kernel, image, nil, true, DriverInactive},
-		{0, running, kernel, image, nil, true, DriverWrongType},
-		{kernel, running, 0, image, nil, true, DriverWrongType},
-		{kernel, running, kernel, image, windows.ERROR_ACCESS_DENIED, true, DriverUnknown},
-		{kernel, running, kernel, "", nil, true, DriverUntrusted},
-		{kernel, running, kernel, image, nil, false, DriverUntrusted},
+		{kernel, running, kernel, image, nil, pathProtected, DriverRunning},
+		{kernel, windows.SERVICE_STOPPED, kernel, image, nil, pathProtected, DriverInactive},
+		{kernel, windows.SERVICE_START_PENDING, kernel, image, nil, pathProtected, DriverInactive},
+		{0, running, kernel, image, nil, pathProtected, DriverWrongType},
+		{kernel, running, 0, image, nil, pathProtected, DriverWrongType},
+		{kernel, running, kernel, image, windows.ERROR_ACCESS_DENIED, pathProtected, DriverUnknown},
+		{kernel, running, kernel, "", nil, pathProtected, DriverUntrusted},
+		{kernel, running, kernel, image, nil, pathUnverified, DriverUntrusted},
+		{kernel, running, kernel, image, nil, pathMultipleLinks, DriverSharedImage},
+		{kernel, running, kernel, image, nil, pathProtection(255), DriverUntrusted},
 	} {
 		status := windows.SERVICE_STATUS{ServiceType: tc.kind, CurrentState: tc.state}
 		query := func() (mgr.Config, error) {
@@ -94,8 +115,11 @@ func TestDriverState(t *testing.T) {
 			}
 			return mgr.Config{ServiceType: tc.configKind, BinaryPathName: tc.path}, tc.queryErr
 		}
-		check := func(p string, dir bool) bool {
-			return tc.protected && p == `C:\Windows\System32\drivers\wintun.sys` && !dir
+		check := func(p string, dir bool) pathProtection {
+			if p != `C:\Windows\System32\drivers\wintun.sys` || dir {
+				t.Fatal("unexpected driver image path")
+			}
+			return tc.protection
 		}
 		if got := driverEvidence(status, query, root, check); got != tc.want {
 			t.Errorf("driver state %q, want %q", got, tc.want)

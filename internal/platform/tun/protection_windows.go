@@ -35,55 +35,80 @@ func (n Native) protected(ctx context.Context, exe string, check func(string, bo
 	return true
 }
 
+type pathProtection uint8
+
+const (
+	pathUnverified pathProtection = iota
+	pathMultipleLinks
+	pathProtected
+)
+
 func protectedPath(path string, dir bool) bool {
+	return inspectPath(path, dir) == pathProtected
+}
+
+func inspectPath(path string, dir bool) pathProtection {
 	vol := filepath.VolumeName(path)
 	if len(vol) != 2 || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
 		strings.Contains(path[len(vol):], ":") {
-		return false
+		return pathUnverified
 	}
 	root := vol + `\`
 	p, err := windows.UTF16PtrFromString(root)
 	if err != nil || windows.GetDriveType(p) != windows.DRIVE_FIXED {
-		return false
+		return pathUnverified
 	}
 	// Walk from the volume down so a junction cannot redirect inspection.
-	if !protectedEntry(root, true, true) {
-		return false
+	if protectedEntry(root, true, true) != pathProtected {
+		return pathUnverified
 	}
 	current := root
 	for _, part := range strings.Split(path[len(root):], `\`) {
 		if !filepath.IsLocal(part) || strings.TrimRight(part, ". ") != part {
-			return false
+			return pathUnverified
 		}
 		current = filepath.Join(current, part)
-		if !protectedEntry(current, current != path || dir, false) {
-			return false
+		if result := protectedEntry(current, current != path || dir, false); result != pathProtected {
+			return result
 		}
 	}
-	return current == path
+	if current != path {
+		return pathUnverified
+	}
+	return pathProtected
 }
 
-func protectedEntry(path string, dir, root bool) bool {
+func protectedEntry(path string, dir, root bool) pathProtection {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return false
+		return pathUnverified
 	}
 	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		return false
+		return pathUnverified
 	}
 	defer windows.CloseHandle(h)
 	var info windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(h, &info) != nil ||
 		info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
-		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != dir ||
-		!dir && info.NumberOfLinks != 1 {
-		return false
+		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != dir {
+		return pathUnverified
+	}
+	// Keep the single-link requirement for every file. Report the specific
+	// refusal from this handle without opening or enumerating any other name.
+	if !dir && info.NumberOfLinks != 1 {
+		if info.NumberOfLinks > 1 {
+			return pathMultipleLinks
+		}
+		return pathUnverified
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	return err == nil && protectedACL(sd, root)
+	if err != nil || !protectedACL(sd, root) {
+		return pathUnverified
+	}
+	return pathProtected
 }
 
 func privileged(sid *windows.SID) bool {
