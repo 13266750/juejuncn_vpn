@@ -105,7 +105,7 @@ export function CoreManagement({ m }: { m: Model }) {
   return <>
     <section className="panel block core-summary">
       <h2>托管核心</h2>
-      <p>请手动查询 Windows x64 官方版本。仅可安装、选用和启动已审批的发行包。所有内核均关闭 TUN。</p>
+      <p>请手动查询 Windows x64 官方版本。仅可安装、选用和启动已审批的发行包。仅获批的 sing-box 版本支持 TUN，启用前须在设置中通过检查。</p>
       <p>切换版本前请先停止内核并恢复系统代理。下载完成后不会自动选择或启动。</p>
     </section>
     <Notice code={progress.error} />

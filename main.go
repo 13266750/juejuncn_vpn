@@ -24,6 +24,16 @@ var assets embed.FS
 
 const title = "juejuncn VPN"
 
+// On Windows Wails returns an internal cfd.ErrorCancelled sentinel that
+// callers cannot import. Match only its exact message at the dialog boundary.
+// The coordinator treats an empty selection without an error as cancellation.
+func archiveDialogResult(path string, err error) (string, error) {
+	if runtime.GOOS == "windows" && path == "" && err != nil && err.Error() == "cancelled by user" {
+		return "", nil
+	}
+	return path, err
+}
+
 func main() {
 	if err := run(); err != nil && !errors.Is(err, local.ErrLocked) {
 		message := "桌面窗口无法启动，请检查本机的窗口运行环境。"
@@ -95,11 +105,11 @@ func run() error {
 		}
 		switch action {
 		case "restore":
-			return app.Dialog.OpenFile().AttachToWindow(w).AddFilter("托管备份", "*.jvbackup").PromptForSingleSelection()
+			return archiveDialogResult(app.Dialog.OpenFile().AttachToWindow(w).AddFilter("托管备份", "*.jvbackup").PromptForSingleSelection())
 		case "backup":
-			return app.Dialog.SaveFile().AttachToWindow(w).SetFilename("backup.jvbackup").AddFilter("托管备份", "*.jvbackup").PromptForSingleSelection()
+			return archiveDialogResult(app.Dialog.SaveFile().AttachToWindow(w).SetFilename("backup.jvbackup").AddFilter("托管备份", "*.jvbackup").PromptForSingleSelection())
 		case "diagnostics":
-			return app.Dialog.SaveFile().AttachToWindow(w).SetFilename("diagnostics.json").AddFilter("诊断摘要", "*.json").PromptForSingleSelection()
+			return archiveDialogResult(app.Dialog.SaveFile().AttachToWindow(w).SetFilename("diagnostics.json").AddFilter("诊断摘要", "*.json").PromptForSingleSelection())
 		default:
 			return "", local.ErrUnsafe
 		}

@@ -18,6 +18,7 @@ describe('托管入口与生命周期', () => {
     await act(async () => read.resolve(reply({ generation: 'first', requestId: 0 }, f.view)))
     expect(button('启动').disabled).toBe(true)
     await click('前往核心管理')
+    expect(screen.getByText(/仅获批的 sing-box 版本支持 TUN/)).toBeTruthy()
     expect(screen.getAllByText(/暂无已安装版本/)).toHaveLength(3)
     await click('首页')
     await click('导入或选择配置')
