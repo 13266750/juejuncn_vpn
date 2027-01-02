@@ -48,6 +48,7 @@ const hints: Record<string, string> = {
   stale_generation: '运行实例已变化，请核对最新状态。', revision_conflict: '修订已变化，请重新核对。',
   preview_expired: '预览已失效，请重新预览。', canceled: '操作已取消，请核对最终状态。',
   backup_invalid: '备份的版本、内容或校验和无效，请重新选择 .jvbackup 文件。',
+  backup_passphrase: '请选择“用口令恢复”，核对口令和备份文件。',
   backup_changed: '备份已变化，请重新选择并预览。', backup_protection: '本机保护不可用，请核对 Windows 设备和账户。',
   backup_path: '请选择应用目录外的本地文件，导出时请使用新文件名。',
   restore_blocked: '请先停止内核、恢复系统代理并完成 TUN 清理。', restore_reverted: '恢复校验失败，已回退到原修订。',

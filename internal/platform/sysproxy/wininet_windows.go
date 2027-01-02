@@ -16,6 +16,7 @@ var (
 	queryOption = wininet.NewProc("InternetQueryOptionW")
 	setOption   = wininet.NewProc("InternetSetOptionW")
 	globalFree  = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalFree")
+	flushKey    = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegFlushKey")
 )
 
 const (
@@ -124,6 +125,23 @@ func policyAllows(k policyKey, name string, allowed uint64) bool {
 }
 
 const userInternetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+
+// RegFlushKey persists the entire containing hive, including Connections.
+// Use it only at transaction boundaries, never on status reads.
+func (winBackend) flushSettings() Code {
+	k, err := registry.OpenKey(registry.CURRENT_USER, userInternetSettings, registry.QUERY_VALUE)
+	if err != nil {
+		return WriteFailed
+	}
+	defer k.Close()
+	if flushKey.Find() != nil {
+		return UnsupportedPlatform
+	}
+	if status, _, _ := flushKey.Call(uintptr(k)); status != 0 {
+		return WriteFailed
+	}
+	return ""
+}
 
 // A script saved by another settings writer can exist before WinINet's
 // connection flags or cached options reflect it. Never copy its URL into a

@@ -21,6 +21,15 @@ type journal interface {
 	lock() (func(), Code)
 }
 
+// A WinINet read can observe changes still in the registry's lazy-write
+// cache. Order the durable OS state before advancing or retiring the log.
+func (m *Manager) flushSettings() Code {
+	if b, ok := m.os.(interface{ flushSettings() Code }); ok {
+		return b.flushSettings()
+	}
+	return ""
+}
+
 type record struct {
 	Version        int
 	ID             [16]byte
@@ -183,6 +192,9 @@ func (m *Manager) takeover(p Plan, check func() bool) (State, Issue) {
 		if c != "" || !cur.same(expected) {
 			return m.rollback(r, ReadbackFailed)
 		}
+		if c = m.flushSettings(); c != "" {
+			return m.rollback(r, c)
+		}
 		r.Phase = applying
 		r.Forward++
 		if c = m.store.save(r); c != "" {
@@ -292,7 +304,12 @@ func (m *Manager) restore(r *record) (State, Issue) {
 	if c != "" {
 		return r.view(), problem(c, true)
 	}
-	if !cur.same(r.Before) {
+	if cur.same(r.Before) {
+		// The previous process may have died after undo but before flushing.
+		if c = m.flushSettings(); c != "" {
+			return r.view(), problem(c, true)
+		}
+	} else {
 		undo, ok := r.resume(cur)
 		if !ok {
 			return r.view(), problem(ExternalChange, true)
@@ -320,6 +337,9 @@ func (m *Manager) restore(r *record) (State, Issue) {
 					issue.Cause = ReadbackFailed
 				}
 				return r.view(), issue
+			}
+			if c = m.flushSettings(); c != "" {
+				return r.view(), problem(c, true)
 			}
 			r.Undone++
 			if c = m.store.save(r); c != "" && c != RecordFailed {

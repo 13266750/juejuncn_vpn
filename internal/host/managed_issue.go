@@ -35,6 +35,8 @@ func managedIssue(code string) Issue {
 		p.Hint = "归档已变化，请重新选择并预览。"
 	case "backup_protection":
 		p.Hint = "本机保护不可用，请核对 Windows 设备和账户。"
+	case "backup_passphrase":
+		p.Hint = "请使用口令恢复，核对口令和备份文件。"
 	case "backup_path":
 		p.Hint = "请选择应用目录外的本地文件，导出时请使用新文件名。"
 	case "restore_blocked":

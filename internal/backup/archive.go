@@ -18,11 +18,13 @@ const (
 	MaxBytes = 32 << 20
 	Redacted = "redacted"
 	Local    = "windows"
+	Portable = "portable"
 	format   = "jvbackup"
 	schema   = 1
 )
 
 var ErrInvalid = errors.New("backup_invalid")
+var ErrPassphrase = errors.New("backup_passphrase")
 
 type Counts struct {
 	Profiles       int `json:"profiles"`
@@ -65,7 +67,7 @@ type archive struct {
 	Checksum  string     `json:"sha256,omitempty"`
 }
 
-// Only these fields are portable. In particular no free-form names, URLs,
+// Only these fields are public in redacted exports. No free-form names, URLs,
 // paths, endpoints, keys, startup registrations, runtime grants or history.
 type structure struct {
 	Ports                 engine.Ports
@@ -163,6 +165,19 @@ func (a archive) marshal() ([]byte, error) {
 }
 
 func Encode(s catalog.Snapshot, mode string, now time.Time) ([]byte, error) {
+	return encode(s, mode, now, "")
+}
+
+func EncodePortable(s catalog.Snapshot, now time.Time, passphrase string) ([]byte, error) {
+	return encode(s, Portable, now, passphrase)
+}
+
+func (a archive) header() ([]byte, error) {
+	a.Protected, a.Checksum = nil, ""
+	return json.Marshal(a)
+}
+
+func encode(s catalog.Snapshot, mode string, now time.Time, passphrase string) ([]byte, error) {
 	if s.Validate() != nil || now.IsZero() {
 		return nil, ErrInvalid
 	}
@@ -171,11 +186,22 @@ func Encode(s catalog.Snapshot, mode string, now time.Time) ([]byte, error) {
 	case Redacted:
 		a.Structure = redact(s)
 		a.Counts.MissingNodes, a.Counts.MissingSources = a.Counts.Nodes, a.Counts.Sources
-	case Local:
+	case Local, Portable:
 		next := s.Clone()
 		Rebase(&next, 1)
 		var err error
-		a.Protected, err = catalog.SealBackup(next)
+		if mode == Local {
+			a.Protected, err = catalog.SealBackup(next)
+		} else {
+			header, e := a.header()
+			if e != nil {
+				return nil, ErrInvalid
+			}
+			if !catalog.ValidPassphrase(passphrase) {
+				return nil, ErrPassphrase
+			}
+			a.Protected, err = catalog.SealPortableBackup(next, passphrase, header)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -186,9 +212,17 @@ func Encode(s catalog.Snapshot, mode string, now time.Time) ([]byte, error) {
 }
 
 func Decode(data []byte) (catalog.Snapshot, string, error) {
+	return decode(data, "", false)
+}
+
+func DecodePortable(data []byte, passphrase string) (catalog.Snapshot, string, error) {
+	return decode(data, passphrase, true)
+}
+
+func decode(data []byte, passphrase string, portable bool) (catalog.Snapshot, string, error) {
 	var a archive
 	// Bound allocations before decoding arrays of structs or member IDs.
-	// Portable strings are identifiers, enums and normalized domains/CIDRs.
+	// Public strings are identifiers, enums and normalized domains/CIDRs.
 	if len(data) == 0 || len(data) > MaxBytes || bytes.Count(data, []byte("{")) > 10000 ||
 		bytes.Count(data, []byte(",")) > 120000 || json.Unmarshal(data, &a) != nil ||
 		a.Format != format || a.Schema != schema || a.Created.IsZero() || a.Created.Location() != time.UTC {
@@ -202,6 +236,23 @@ func Decode(data []byte) (catalog.Snapshot, string, error) {
 	}
 	var s catalog.Snapshot
 	switch {
+	case a.Mode == Portable && len(a.Protected) > 0 && a.Structure == nil:
+		if !portable {
+			return catalog.Snapshot{}, "", ErrPassphrase
+		}
+		header, e := a.header()
+		if e != nil {
+			return catalog.Snapshot{}, "", ErrInvalid
+		}
+		s, err = catalog.OpenPortableBackup(a.Protected, passphrase, header)
+		if errors.Is(err, catalog.ErrProtection) {
+			return catalog.Snapshot{}, "", ErrPassphrase
+		}
+		if err != nil {
+			return catalog.Snapshot{}, "", err
+		}
+	case portable:
+		return catalog.Snapshot{}, "", ErrInvalid
 	case a.Mode == Redacted && a.Structure != nil && len(a.Protected) == 0:
 		s = a.Structure.snapshot()
 	case a.Mode == Local && len(a.Protected) > 0 && a.Structure == nil:

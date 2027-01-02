@@ -135,6 +135,7 @@ export function fixture(overrides: Partial<RuntimeView> = {}) {
     GetLogs: async r => reply(r, logs), ClearLogs: unused,
     Diagnostics: async r => reply(r, { runtime: view, catalogOpen: true, registryOpen: false, logsAvailable: true }),
     ExportDiagnostics: done, ExportArchive: done, BackupPreview: async r => reply(r, backup),
+    ExportPortable: done, PreviewPortable: async r => reply(r, { ...restorePlan(), mode: 'portable' }),
     PreviewRestore: async r => reply(r, restorePlan()),
     RestoreArchive: async r => {
       Object.assign(backup, { counts: restored, restored: true })

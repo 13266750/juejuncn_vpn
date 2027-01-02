@@ -48,6 +48,8 @@ func (s *ManagedService) BackupPreview(r ManagedRequest) ManagedResult[BackupVie
 
 func archiveIssue(err error) Issue {
 	switch {
+	case errors.Is(err, backup.ErrPassphrase):
+		return managedIssue("backup_passphrase")
 	case errors.Is(err, catalog.ErrProtection):
 		return managedIssue("backup_protection")
 	case errors.Is(err, backup.ErrInvalid), errors.Is(err, catalog.ErrIntegrity):
@@ -128,8 +130,20 @@ func (m *ManagedCoordinator) writeArchive(j *managedJob, target string, b []byte
 }
 
 func (s *ManagedService) ExportArchive(ctx context.Context, r ManagedRequest, mode string) ManagedResult[bool] {
+	return s.exportArchive(ctx, r, mode, "")
+}
+
+func (s *ManagedService) ExportPortable(ctx context.Context, r ManagedRequest, passphrase string) ManagedResult[bool] {
+	return s.exportArchive(ctx, r, backup.Portable, passphrase)
+}
+
+func (s *ManagedService) exportArchive(ctx context.Context, r ManagedRequest, mode, passphrase string) ManagedResult[bool] {
 	return managedChange(s, r, func(m *ManagedCoordinator) (issue Issue) {
-		if mode != backup.Redacted && mode != backup.Local {
+		if mode == backup.Portable {
+			if !catalog.ValidPassphrase(passphrase) {
+				return managedIssue("backup_passphrase")
+			}
+		} else if mode != backup.Redacted && mode != backup.Local {
 			return managedIssue("backup_invalid")
 		}
 		j, p := m.begin(ctx, r.cursor(), "export_archive")
@@ -145,11 +159,20 @@ func (s *ManagedService) ExportArchive(ctx context.Context, r ManagedRequest, mo
 		if p.Code != "" {
 			return p
 		}
-		data, err := backup.Encode(a, mode, m.opts.Now())
-		if err != nil {
-			return archiveIssue(err)
+		var data []byte
+		var err error
+		if mode == backup.Portable {
+			data, err = backup.EncodePortable(a, m.opts.Now(), passphrase)
+			if err == nil {
+				_, _, err = backup.DecodePortable(data, passphrase)
+			}
+		} else {
+			data, err = backup.Encode(a, mode, m.opts.Now())
+			if err == nil {
+				_, _, err = backup.Decode(data)
+			}
 		}
-		if _, _, err = backup.Decode(data); err != nil {
+		if err != nil {
 			return archiveIssue(err)
 		}
 		return m.writeArchive(j, path, data)
@@ -203,6 +226,14 @@ func (f *restoreFile) read() ([]byte, bool) {
 }
 
 func (s *ManagedService) PreviewRestore(ctx context.Context, r ManagedRequest) ManagedResult[RestorePreview] {
+	return s.previewRestore(ctx, r, nil)
+}
+
+func (s *ManagedService) PreviewPortable(ctx context.Context, r ManagedRequest, passphrase string) ManagedResult[RestorePreview] {
+	return s.previewRestore(ctx, r, &passphrase)
+}
+
+func (s *ManagedService) previewRestore(ctx context.Context, r ManagedRequest, passphrase *string) ManagedResult[RestorePreview] {
 	return managedCall(s, r, func(m *ManagedCoordinator) (out RestorePreview, issue Issue) {
 		j, p := m.begin(ctx, r.cursor(), "preview_restore")
 		if p.Code != "" {
@@ -212,6 +243,9 @@ func (s *ManagedService) PreviewRestore(ctx context.Context, r ManagedRequest) M
 		m.mu.Lock()
 		m.invalidateLocked()
 		m.mu.Unlock()
+		if passphrase != nil && !catalog.ValidPassphrase(*passphrase) {
+			return out, managedIssue("backup_passphrase")
+		}
 		path, p := m.archivePath(j, "restore")
 		if p.Code != "" {
 			return out, p
@@ -235,7 +269,13 @@ func (s *ManagedService) PreviewRestore(ctx context.Context, r ManagedRequest) M
 			return out, managedIssue("backup_invalid")
 		}
 		input.digest = sha256.Sum256(data)
-		next, mode, err := backup.Decode(data)
+		var next catalog.Snapshot
+		var mode string
+		if passphrase != nil {
+			next, mode, err = backup.DecodePortable(data, *passphrase)
+		} else {
+			next, mode, err = backup.Decode(data)
+		}
 		if err != nil {
 			return out, archiveIssue(err)
 		}

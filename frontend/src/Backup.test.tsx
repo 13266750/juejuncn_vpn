@@ -1,9 +1,53 @@
 import { act, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
-import { button, click, deferred, fixture, issue, mount, reply, running, setup, tick } from './fixtures'
+import { button, click, deferred, fill, fixture, issue, mount, reply, running, setup, tick } from './fixtures'
 import type { ManagedResult, RestorePreview } from './managed'
 
 setup()
+
+it('可携带备份核对口令，取消及提交都清空输入', async () => {
+  const f = fixture()
+  await mount(f, '备份与恢复')
+  const fake = 'fake-test-only-口令'
+  await click('可携带备份')
+  const field = screen.getByLabelText(/备份口令/) as HTMLInputElement
+  expect(field.type).toBe('password')
+  expect(field.autocomplete).toBe('off')
+  fill(/备份口令/, fake)
+  await click('确认口令备份')
+  expect(screen.getByRole('alert').textContent).toContain('不一致')
+  expect(f.api.ExportPortable).not.toHaveBeenCalled()
+  await click('取消')
+  expect(field.value).toBe('')
+  await click('可携带备份')
+  fill(/备份口令/, fake)
+  fill('再次输入口令', fake)
+  await click('确认口令备份')
+  expect(f.api.ExportPortable).toHaveBeenCalledWith(expect.anything(), fake)
+  expect(f.api.ExportArchive).not.toHaveBeenCalled()
+  expect(document.body.textContent).not.toContain(fake)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('错误口令没有替换确认，正确口令仅用于预览', async () => {
+  const f = fixture()
+  await mount(f, '备份与恢复')
+  f.api.PreviewPortable.mockImplementationOnce(async r => reply(r, f.restorePlan(), 'backup_passphrase'))
+  await click('用口令恢复')
+  fill(/备份口令/, 'fake-wrong-only')
+  await click('选择口令备份文件')
+  expect(screen.getByRole('alert').textContent).toContain('backup_passphrase')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(f.api.RestoreArchive).not.toHaveBeenCalled()
+  await click('用口令恢复')
+  fill(/备份口令/, 'fake-test-only-口令')
+  await click('选择口令备份文件')
+  expect(screen.getByRole('dialog').textContent).toContain('可携带备份已通过校验')
+  expect(screen.queryByLabelText(/备份口令/)).toBeNull()
+  await click('确认恢复')
+  expect(f.api.RestoreArchive).toHaveBeenCalledWith(expect.anything(), 'restore')
+  expect(f.api.PreviewRestore).not.toHaveBeenCalled()
+})
 
 it('脱敏导出显示进度，写入后回读，不重放文件操作', async () => {
   const f = fixture()

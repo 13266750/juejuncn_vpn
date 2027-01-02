@@ -115,6 +115,10 @@ export function ExportDiagnostics(r: $models.ManagedRequest): $CancellablePromis
     return $Call.ByID(4052736625, r);
 }
 
+export function ExportPortable(r: $models.ManagedRequest, passphrase: string): $CancellablePromise<$models.ManagedResult<boolean>> {
+    return $Call.ByID(23717468, r, passphrase);
+}
+
 export function GetLogs(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<$models.ManagedLogEvent[] | null>> {
     return $Call.ByID(3866275204, r);
 }
@@ -145,6 +149,10 @@ export function PreviewApply(r: $models.ManagedRequest, kind: string): $Cancella
 
 export function PreviewImport(r: $models.ManagedRequest, inputs: $models.ImportInput[] | null): $CancellablePromise<$models.ManagedResult<$models.ImportPreview>> {
     return $Call.ByID(2810536174, r, inputs);
+}
+
+export function PreviewPortable(r: $models.ManagedRequest, passphrase: string): $CancellablePromise<$models.ManagedResult<$models.RestorePreview>> {
+    return $Call.ByID(675915680, r, passphrase);
 }
 
 export function PreviewRestore(r: $models.ManagedRequest): $CancellablePromise<$models.ManagedResult<$models.RestorePreview>> {
