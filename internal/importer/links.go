@@ -102,7 +102,7 @@ func vmess(s string) (catalog.Node, *catalog.Issue) {
 			f.fail(unsupported("type"))
 		}
 	}
-	n.Fingerprint = f.str("fp", "")
+	n.Fingerprint = f.fingerprint()
 	switch f.str("tls", "") {
 	case "", "none":
 	case "tls":
@@ -110,7 +110,7 @@ func vmess(s string) (catalog.Node, *catalog.Issue) {
 	default:
 		f.fail(unsupported("tls"))
 	}
-	n.SNI = f.str("sni", "")
+	n.SNI = f.sni()
 	n.ALPN = f.str("alpn", "")
 	return n, f.finish()
 }
@@ -244,7 +244,7 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 		wireGuardOptions(f, &n)
 		return n, f.finish()
 	}
-	n.SNI = f.option("sni", "peer", "servername")
+	n.SNI = f.sni()
 	n.ALPN = f.str("alpn", "")
 	n.TLS = true
 	switch n.Protocol {
@@ -273,7 +273,7 @@ func parseLink(line string) (catalog.Node, *catalog.Issue) {
 	if n.Transport == "tcp" {
 		f.expect("headerType", "none")
 	}
-	n.Fingerprint = f.str("fp", "")
+	n.Fingerprint = f.fingerprint()
 	if scheme == "vless" {
 		f.expect("encryption", "none")
 		security := f.need("security")

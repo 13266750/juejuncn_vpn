@@ -89,16 +89,21 @@ func Locator(s string) bool {
 	return e == nil && port != 0
 }
 
+// NormalizeServer gives equivalent DNS names and IP literals one spelling.
+func NormalizeServer(s string) string {
+	if ip, err := netip.ParseAddr(s); err == nil {
+		return ip.String()
+	}
+	return strings.ToLower(s)
+}
+
 // Normalize fills only protocol-defined defaults and canonical spellings.
 func (c *Connection) Normalize() {
-	c.Server = strings.ToLower(c.Server)
-	if ip, e := netip.ParseAddr(c.Server); e == nil {
-		c.Server = ip.String()
-	}
+	c.Server = NormalizeServer(c.Server)
 	if c.Protocol == "vmess" || c.Protocol == "vless" {
 		c.Auth = strings.ToLower(c.Auth)
 	}
-	c.SNI = strings.ToLower(c.SNI)
+	c.SNI = NormalizeServer(c.SNI)
 	c.Host = strings.ToLower(c.Host)
 	c.ShortID = strings.ToLower(c.ShortID)
 	if c.Transport == "" {
@@ -226,7 +231,7 @@ func (c Connection) Check() *Issue {
 	if !c.TLS && (c.SNI != "" || c.ALPN != "") {
 		return bad("tls")
 	}
-	if c.SNI != "" && !Domain(c.SNI) {
+	if c.SNI != "" && !Server(c.SNI) {
 		return bad("sni")
 	}
 	if c.ALPN != "" {

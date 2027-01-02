@@ -37,7 +37,6 @@ func clashNode(v any) (catalog.Node, *catalog.Issue) {
 			f.expect("encryption", "none")
 			if f.has("reality-opts") {
 				n.Flow = f.str("flow", "")
-				n.Fingerprint = f.need("client-fingerprint")
 				r := f.child("reality-opts")
 				n.PublicKey = r.need("public-key")
 				n.ShortID = r.need("short-id")
@@ -73,9 +72,10 @@ func clashNode(v any) (catalog.Node, *catalog.Issue) {
 	}
 	if n.Protocol != "shadowsocks" && n.Protocol != "wireguard" {
 		n.TLS = f.boolean("tls", n.Protocol != "vmess" && n.Protocol != "vless")
-		n.SNI = f.option("servername", "sni")
-		if n.PublicKey == "" {
-			n.Fingerprint = f.str("client-fingerprint", "")
+		n.SNI = f.sni()
+		n.Fingerprint = f.fingerprint()
+		if n.PublicKey != "" && n.Fingerprint == "" {
+			f.fail(invalid("client-fingerprint"))
 		}
 		n.ALPN = strings.Join(f.strings("alpn", 3), ",")
 	}

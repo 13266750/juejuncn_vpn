@@ -8,21 +8,41 @@ import (
 	"github.com/13266750/juejuncn_vpn/internal/catalog"
 )
 
-// Consume aliases exactly once. Conflicting spellings are ambiguous.
 func (f fields) option(keys ...string) string {
-	key := ""
+	return f.normalizedOption(nil, keys...)
+}
+
+// Consume every spelling, even when it repeats the first value. Credentials
+// and other case-sensitive options use the exact decoded string.
+func (f fields) normalizedOption(normalize func(string) string, keys ...string) string {
+	var first, value string
 	for _, k := range keys {
-		if f.has(k) {
-			if key != "" {
-				f.fail(invalid(k))
-			}
-			key = k
+		if !f.has(k) {
+			continue
+		}
+		v := f.str(k, "")
+		if normalize != nil {
+			v = normalize(v)
+		}
+		if first == "" {
+			first, value = k, v
+		} else if v != value {
+			f.fail(conflict(k, first))
 		}
 	}
-	if key == "" {
-		return ""
-	}
-	return f.str(key, "")
+	return value
+}
+
+func conflict(field, other string) *catalog.Issue {
+	return issue("invalid_input", field, "与 "+other+" 字段的值冲突。")
+}
+
+func (f fields) sni() string {
+	return f.normalizedOption(catalog.NormalizeServer, "sni", "peer", "servername")
+}
+
+func (f fields) fingerprint() string {
+	return f.normalizedOption(strings.ToLower, "fp", "client-fingerprint")
 }
 
 func (f fields) certificates() {
@@ -144,21 +164,25 @@ func wireGuardOptions(f fields, n *catalog.Node) {
 }
 
 func linkTransport(f fields, n *catalog.Node) {
-	n.Path = f.str("path", "")
-	n.Host = f.str("host", "")
-	switch n.Transport {
-	case "grpc":
+	if n.Transport == "grpc" {
+		n.Authority = f.normalizedOption(strings.ToLower, "host", "authority")
+		hasService := f.has("serviceName") || f.has("service_name") || f.has("grpc-service-name")
 		n.Service = f.option("serviceName", "service_name", "grpc-service-name")
-		n.Authority = f.str("authority", "")
-		n.Mode = f.str("mode", "")
-		if n.Path != "" && n.Service == "" {
-			n.Service = strings.TrimPrefix(n.Path, "/")
-			n.Path = ""
+		if f.has("path") {
+			path := f.str("path", "")
+			service := strings.TrimPrefix(path, "/")
+			if !hasService {
+				n.Service = service
+			} else if n.Service != path && n.Service != service {
+				f.fail(conflict("serviceName", "path"))
+			}
 		}
-		if n.Host != "" && n.Authority == "" {
-			n.Authority, n.Host = n.Host, ""
-		}
-	case "xhttp", "splithttp":
+	} else {
+		n.Path = f.str("path", "")
+		n.Host = f.str("host", "")
+	}
+	switch n.Transport {
+	case "grpc", "xhttp", "splithttp":
 		n.Mode = f.str("mode", "")
 	}
 }
